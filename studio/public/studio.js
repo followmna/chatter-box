@@ -753,6 +753,39 @@ byId('compare-voices').addEventListener('click', async () => {
 byId('base-preview').addEventListener('play', () => byId('trained-preview').pause());
 byId('trained-preview').addEventListener('play', () => byId('base-preview').pause());
 
+function clearGeneratedOutput() {
+  resultPlayer.pause();
+  resultPlayer.removeAttribute('src');
+  resultPlayer.load();
+  if (outputUrl) URL.revokeObjectURL(outputUrl);
+  outputUrl = undefined;
+  waveformPeaks = [];
+  byId('timeline').hidden = true;
+  byId('download').removeAttribute('href');
+  byId('output').hidden = true;
+  byId('output-empty').hidden = false;
+  report(speechMessage, 'Generated audio deleted.');
+}
+
+function clearComparison() {
+  const basePreview = byId('base-preview');
+  const trainedPreview = byId('trained-preview');
+  basePreview.pause();
+  trainedPreview.pause();
+  basePreview.removeAttribute('src');
+  trainedPreview.removeAttribute('src');
+  basePreview.load();
+  trainedPreview.load();
+  comparisonUrls.forEach(URL.revokeObjectURL);
+  comparisonUrls = [];
+  byId('comparison').hidden = true;
+  byId('comparison-label').textContent = 'Same script · same reference';
+  report(speechMessage, 'Voice comparison deleted.');
+}
+
+byId('clear-output').addEventListener('click', clearGeneratedOutput);
+byId('clear-comparison').addEventListener('click', clearComparison);
+
 loadVoices();
 loadAdapters();
 refreshTraining();

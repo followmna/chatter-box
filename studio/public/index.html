@@ -126,12 +126,14 @@
             <div class="transport">
               <audio id="output-player" controls aria-label="Generated audio"></audio>
               <a id="download" class="outline" download="chatter-box.wav">Download WAV</a>
+              <button id="clear-output" class="quiet" type="button">Delete</button>
             </div>
           </div>
         </section>
         <section id="comparison" class="panel comparison" hidden aria-labelledby="comparison-heading">
           <div class="section-title"><h2 id="comparison-heading">Voice comparison</h2><span id="comparison-label" class="engine">Same script · same reference</span></div>
           <div class="comparison-grid"><div><h3>Base V3</h3><audio id="base-preview" controls></audio></div><div><h3>Trained adapter</h3><audio id="trained-preview" controls></audio></div></div>
+          <button id="clear-comparison" class="quiet" type="button">Delete comparison</button>
         </section>
       </div>
     </div>

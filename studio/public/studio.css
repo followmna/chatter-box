@@ -115,9 +115,10 @@ button:disabled { cursor: default; opacity: .46; }
 .timeline input[type="range"] { position: absolute; inset: 8px 12px auto; width: calc(100% - 24px); height: 55px; opacity: 0; cursor: pointer; }
 .timeline:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .time-labels { display: flex; justify-content: space-between; color: var(--muted); font: .8rem/1.5 ui-monospace, monospace; }
-.transport { display: flex; gap: 12px; align-items: center; }
+.transport { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .transport audio { flex: 1; min-width: 0; }
-.transport a { flex: none; }
+.transport a, .transport button { flex: none; }
+.comparison .quiet { margin-top: 12px; }
 .personalized-choice { margin: 0 0 16px; }
 .compare-button { width: 100%; margin-top: 10px; }
 .training-intro, .upload-note { color: var(--muted); font-size: .9rem; margin: -5px 0 15px; }
