@@ -139,9 +139,9 @@
           <form id="training-start-form" class="training-start" hidden>
             <div class="step-instruction"><span class="phase-number">04</span><div><h3>Your dataset is approved · ready to train</h3><p>Training needs at least 30 minutes of approved speech and a separate clean 5–10 second reference. GPU use begins after you press the button below.</p></div></div>
             <input id="training-dataset-id" name="dataset_id" type="hidden">
-            <label for="trained-voice-id">Voice ID</label><input id="trained-voice-id" name="voice_id" type="text" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" maxlength="64" placeholder="my-voice" required>
-            <label for="training-reference">Separate clean 5–10 second reference recording</label><input id="training-reference" name="reference" type="file" accept=".wav,.mp3,.flac,.m4a" required>
-            <label for="training-epochs">Training passes (epochs, 1–20)</label><input id="training-epochs" name="epochs" type="number" min="1" max="20" value="5" required><small class="field-hint">Start with 5. The job card below will show progress, metrics, and any error.</small>
+            <div class="training-field"><label for="trained-voice-id">Voice ID</label><input id="trained-voice-id" name="voice_id" type="text" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" maxlength="64" placeholder="my-voice" required><small>Use a short ID such as <code>my-voice</code>.</small></div>
+            <div class="training-field training-reference-field"><label for="training-reference">Separate clean 5–10 second reference recording</label><input id="training-reference" name="reference" type="file" accept=".wav,.mp3,.flac,.m4a" required><small>This is the voice prompt used when generating speech.</small></div>
+            <div class="training-field"><label for="training-epochs">Training passes (epochs, 1–20)</label><input id="training-epochs" name="epochs" type="number" min="1" max="20" value="5" required><small>Start with 5. The job card shows progress, metrics, and errors.</small></div>
             <button id="start-training" class="primary" type="submit">Start training on Modal</button>
           </form>
         </section>

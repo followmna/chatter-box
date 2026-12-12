@@ -243,9 +243,13 @@ button:disabled { cursor: default; opacity: .46; }
 .recording-guide:not([open]) { background: linear-gradient(100deg, #fbf9fe, #f3ecfb); }
 .recording-guide:not([open]) > summary::after { content: 'The guide includes mic setup, six scripts, and a progress checklist'; margin-left: auto; color: var(--muted); font-size: .76rem; font-weight: 450; }
 .guide-note { border-radius: 0 8px 8px 0; }
-.recording-row { align-items: start; grid-template-columns: minmax(100px, .45fr) minmax(0, 1fr) auto; }
+.recording-row { align-items: start; grid-template-columns: minmax(125px, .4fr) minmax(0, 1fr); }
 .recording-row label { min-width: 0; }
 .recording-row input[type="file"] { display: block; margin-top: 7px; }
+.recording-row .recording-capture, .recording-row > .quiet { grid-column: 1 / -1; }
+.recording-row > .quiet { justify-self: end; margin-top: -7px; }
+.recording-capture { min-width: 0; }
+.recording-capture .recording-preview { min-width: 0; }
 .recording-capture { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .recording-capture .record-button { min-height: 36px; padding: 6px 10px; font-size: .83rem; }
 .recording-capture .record-button.is-recording { color: #9e263c; border-color: #e8b3be; background: #fff3f5; }
@@ -253,8 +257,19 @@ button:disabled { cursor: default; opacity: .46; }
 .recording-capture .recording-note { flex-basis: 100%; color: var(--muted); font-size: .75rem; }
 .recording-row .recording-preview { grid-column: 1 / -1; width: 100%; height: 36px; }
 .training-start .step-instruction { grid-column: 1 / -1; }
-.training-start .field-hint { grid-column: 1 / -1; margin-top: -7px; }
-.training-start > label { margin-bottom: -5px; }
+.training-columns { grid-template-columns: minmax(0, .9fr) minmax(0, 1.4fr); }
+.training-columns > div { min-width: 0; }
+.training-item, .clip-review { min-width: 0; overflow-wrap: anywhere; }
+.training-item-header > strong { min-width: 0; overflow-wrap: anywhere; }
+.clip-review textarea { width: 100%; min-width: 0; }
+.review-actions > * { min-width: 0; max-width: 100%; }
+.training-start { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.training-start .training-field { display: grid; align-content: start; gap: 6px; min-width: 0; }
+.training-start .training-field label { margin: 0; }
+.training-start .training-field input { width: 100%; min-width: 0; }
+.training-start .training-field small { color: var(--muted); font-size: .78rem; line-height: 1.4; }
+.training-start .training-reference-field { grid-column: 1 / -1; }
+.training-start .training-reference-field input[type="file"] { grid-column: auto; }
 button, a, summary, select, input { -webkit-tap-highlight-color: transparent; }
 button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #9a76d1; outline-offset: 2px; }
 @media (max-width: 850px) {
@@ -264,6 +279,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 @media (max-width: 650px) {
   .journey-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .journey-step { min-height: 104px; }
+  .training-start { grid-template-columns: minmax(0, 1fr); }
+  .training-start .training-reference-field { grid-column: auto; }
   .recording-guide:not([open]) > summary::after { display: none; }
 }
 @media (max-width: 440px) {
@@ -273,5 +290,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
   .journey-step { padding: 9px; }
   .journey-step-top { align-items: flex-start; }
   .recording-row { grid-template-columns: minmax(0, 1fr); }
+  .recording-row > * { grid-column: 1 / -1; }
   .recording-row .quiet { justify-self: start; }
+  .recording-row > .quiet { margin-top: 0; }
 }
