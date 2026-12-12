@@ -10,6 +10,8 @@ from pathlib import Path
 import re
 import sys
 import time
+import math
+import wave
 
 import httpx
 
@@ -18,8 +20,9 @@ API_URL = os.getenv("CHATTERBOX_TRAINING_API_URL", "").rstrip("/")
 API_TOKEN = os.getenv("API_AUTH_TOKEN", "")
 DATASET_COLUMNS = [
     "clip_id", "recording_id", "file_name", "transcription", "duration_seconds",
-    "language_id", "review_status",
+    "language_id", "review_status", "segment_start_seconds", "segment_end_seconds",
 ]
+REQUIRED_DATASET_COLUMNS = DATASET_COLUMNS[:7]
 
 
 def client() -> httpx.Client:
@@ -105,33 +108,65 @@ def prepare_dataset(args) -> None:
             handle.close()
 
 
-def validate_dataset(dataset_path: Path) -> tuple[dict, list[dict]]:
+def validate_dataset(dataset_path: Path, minimum_minutes: float = 30) -> tuple[dict, list[dict]]:
     metadata_path = dataset_path / "metadata.csv"
     if not metadata_path.is_file():
         raise FileNotFoundError(f"Missing {metadata_path}")
     rows = []
     total_seconds = 0.0
+    clip_ids = set()
+    clip_files = set()
     with metadata_path.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
-        missing = set(DATASET_COLUMNS) - set(reader.fieldnames or ())
+        missing = set(REQUIRED_DATASET_COLUMNS) - set(reader.fieldnames or ())
         if missing:
             raise ValueError(f"metadata.csv is missing columns: {sorted(missing)}")
         for line, row in enumerate(reader, 2):
+            clip_id = row["clip_id"].strip()
+            if not clip_id or clip_id in clip_ids:
+                raise ValueError(f"metadata.csv line {line} has a missing or duplicate clip_id.")
+            clip_ids.add(clip_id)
             if row["review_status"].strip().lower() != "approved":
                 raise ValueError(f"Review and approve the transcript on metadata.csv line {line}.")
             if row["language_id"].strip().lower() not in {"en", "hi"} or not row["transcription"].strip():
                 raise ValueError(f"metadata.csv line {line} needs a transcript and language en or hi.")
+            if len(row["transcription"].strip()) > 2000:
+                raise ValueError(f"metadata.csv line {line} transcript is over the 2,000-character limit.")
+            if not row.get("recording_id", "").strip():
+                raise ValueError(f"metadata.csv line {line} needs a recording_id for leakage checks.")
             relative = Path(row["file_name"])
             clip = (dataset_path / relative).resolve()
             if not clip.is_relative_to(dataset_path.resolve()) or not clip.is_file():
                 raise ValueError(f"metadata.csv line {line} references a missing or unsafe clip.")
-            duration = float(row["duration_seconds"])
+            if clip in clip_files:
+                raise ValueError(f"metadata.csv line {line} reuses a clip file path.")
+            clip_files.add(clip)
+            try:
+                duration = float(row["duration_seconds"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"metadata.csv line {line} has an invalid duration.") from exc
+            if not math.isfinite(duration):
+                raise ValueError(f"metadata.csv line {line} has an invalid duration.")
             if not 1 <= duration <= 30:
                 raise ValueError(f"metadata.csv line {line} has a clip outside 1–30 seconds.")
+            if clip.suffix.lower() != ".wav":
+                raise ValueError(f"metadata.csv line {line} clip must be a prepared WAV file.")
+            try:
+                with wave.open(str(clip), "rb") as wav:
+                    actual_duration = wav.getnframes() / wav.getframerate()
+                    if wav.getnchannels() != 1 or wav.getframerate() != 16000 or wav.getsampwidth() != 2:
+                        raise ValueError(f"metadata.csv line {line} clip must be mono, 16 kHz, 16-bit PCM WAV.")
+            except (wave.Error, EOFError) as exc:
+                raise ValueError(f"metadata.csv line {line} clip is not a valid WAV file.") from exc
+            if abs(actual_duration - duration) > 0.25:
+                raise ValueError(f"metadata.csv line {line} duration does not match its WAV file.")
             total_seconds += duration
             rows.append(row)
-    if total_seconds < 30 * 60:
-        raise ValueError(f"Approved clips total {total_seconds / 60:.1f} minutes; 30 minutes are required.")
+    if total_seconds < minimum_minutes * 60:
+        raise ValueError(
+            f"Approved clips total {total_seconds / 60:.1f} minutes; "
+            f"{minimum_minutes:g} minutes are required."
+        )
     return {"clips": len(rows), "minutes": round(total_seconds / 60, 2)}, rows
 
 
@@ -181,7 +216,7 @@ def train(args) -> None:
         final = wait_for_job(api, job["id"], args.timeout)
         output = Path(args.output).expanduser().resolve() / args.voice_id
         output.mkdir(parents=True, exist_ok=True)
-        for name in ("adapter.safetensors", "adapter_config.json", "metrics.json", "summary.json"):
+        for name in ("adapter.safetensors", "adapter_config.json", "metrics.json", "summary.json", "evaluation.json"):
             artifact = check_response(api.get(f"/v1/training/voices/{args.voice_id}/artifacts/{name}"))
             (output / name).write_bytes(artifact.content)
         print(json.dumps({"dataset": stats, "training": final.get("result", {})}, indent=2))

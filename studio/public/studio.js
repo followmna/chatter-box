@@ -45,6 +45,78 @@ const seenCompletedJobs = new Set();
 let activeDataset;
 let trainingRefreshTimer;
 let comparisonUrls = [];
+let activeComparison;
+let activeMicrophoneRecorder;
+let trainingRecordingSnapshot = [];
+let trainingJobSnapshot = [];
+
+function renderWorkflowOverview() {
+  const recordings = trainingRecordingSnapshot;
+  const jobs = trainingJobSnapshot;
+  const activeJob = jobs.find((job) => ['queued', 'running'].includes(job.status));
+  const activePreparation = jobs.some((job) => job.kind !== 'training' && ['queued', 'running'].includes(job.status));
+  const failedJob = jobs.find((job) => job.status === 'failed');
+  const reviewRecording = recordings.find((item) => item.dataset_id && item.status === 'needs_review');
+  const approvedRecording = recordings.find((item) => item.dataset_id && item.status === 'approved');
+  const trainedAdapter = adapters[0];
+  const stepStates = {
+    reference: voices.length > 0 ? 'complete' : 'current',
+    recordings: activePreparation ? 'working' : recordings.length ? 'complete' : 'current',
+    review: approvedRecording ? 'complete' : reviewRecording ? 'current' : activePreparation ? 'working' : 'waiting',
+    train: trainedAdapter ? 'complete' : (activeJob?.kind === 'training' ? 'working' : approvedRecording ? 'current' : 'waiting'),
+  };
+  const labels = { complete: 'Done', current: 'Your next step', waiting: 'Up next', working: 'In progress' };
+  Object.entries(stepStates).forEach(([key, state]) => {
+    const card = byId(`workflow-step-${key}`);
+    card.dataset.state = state;
+    byId(`workflow-status-${key}`).textContent = labels[state];
+  });
+  const completeCount = Object.values(stepStates).filter((state) => state === 'complete').length;
+  byId('workflow-count').textContent = `${completeCount} of 4 steps`;
+  byId('workflow-progress').value = completeCount;
+
+  let next = { action: 'reference', href: '#voice-form', title: 'Save a short voice sample', description: 'Add a clear 5–10 second clip. It gives quick speech previews a voice reference.' };
+  if (voices.length && !recordings.length) {
+    next = { action: 'recordings', href: '#recording-guide', title: 'Prepare your training recordings', description: 'Use the guide to record clean speech. Training needs at least 30 minutes after transcript review.' };
+  } else if (activeJob) {
+    next = { action: 'monitor', href: '#training-recordings', title: activeJob.kind === 'training' ? 'Your voice training is running' : 'Your transcripts are being prepared', description: 'Check the job status and latest progress below. You can leave this page and return later.' };
+  } else if (reviewRecording) {
+    next = { action: 'review', href: '#dataset-review', title: 'Review your transcripts', description: 'Listen to each clip, correct any words, and approve the transcript before training.' };
+  } else if (approvedRecording && !trainedAdapter) {
+    next = { action: 'train', href: '#training-start-form', title: 'Your dataset is approved', description: 'Choose a voice name and training settings. A GPU job starts only when you press Start training.' };
+  } else if (trainedAdapter) {
+    next = { action: 'preview', href: '#speech-form', title: 'Preview your personalized voice', description: `Select “${trainedAdapter.id}” in the voice model menu, then generate and compare a sample.` };
+  } else if (recordings.length) {
+    next = { action: 'recordings', href: '#training-recordings', title: 'Check recording preparation', description: 'Your recordings are saved. Follow the preparation status below and review transcripts when they are ready.' };
+  }
+  byId('workflow-summary').textContent = trainedAdapter ? 'Your personalized voice is ready to preview.' : activeJob ? 'Your workflow is moving forward.' : `${completeCount} of 4 setup steps complete`;
+  byId('workflow-next-title').textContent = next.title;
+  byId('workflow-next-description').textContent = next.description;
+  const continueLink = byId('workflow-continue');
+  continueLink.href = next.href;
+  continueLink.dataset.workflowAction = next.action;
+  continueLink.textContent = next.action === 'monitor' ? 'View progress' : next.action === 'preview' ? 'Make a preview' : 'Continue';
+  const notice = byId('workflow-notice');
+  notice.hidden = !failedJob;
+  notice.textContent = failedJob ? `A ${failedJob.kind === 'training' ? 'training' : 'transcription'} job failed: ${failedJob.error || 'Open the job details below for logs and recovery steps.'}` : '';
+}
+
+document.addEventListener('click', async (event) => {
+  const link = event.target.closest('[data-workflow-action]');
+  if (!link) return;
+  const action = link.dataset.workflowAction;
+  if (!['review', 'train', 'monitor', 'preview'].includes(action)) return;
+  event.preventDefault();
+  if (action === 'review' || action === 'train') {
+    const candidate = action === 'review'
+      ? trainingRecordingSnapshot.find((item) => item.dataset_id && item.status === 'needs_review')
+      : trainingRecordingSnapshot.find((item) => item.dataset_id && item.status === 'approved');
+    if (candidate) await openDataset(candidate.dataset_id);
+  }
+  if (action === 'preview' && adapters[0]) adapterChoice.value = adapters[0].id;
+  const destination = action === 'monitor' ? byId('training-recordings') : action === 'train' ? trainingStartForm : action === 'preview' ? speechForm : datasetReview;
+  destination?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
 
 function report(target, message = '', isError = false) {
   target.hidden = !message;
@@ -153,13 +225,16 @@ async function loadAdapters() {
     adapterChoice.replaceChildren(new Option('Base V3 · reference conditioned', ''));
     adapters.forEach((adapter) => {
       const languages = (adapter.languages || []).join(' + ').toUpperCase();
-      adapterChoice.add(new Option(`${adapter.id} · ${languages || 'trained voice'}`, adapter.id));
+      const score = Number.isFinite(Number(adapter.final_golden_loss))
+        ? ` · held-out loss ${Number(adapter.final_golden_loss).toFixed(3)}` : '';
+      adapterChoice.add(new Option(`${adapter.id} · ${languages || 'trained voice'}${score}`, adapter.id));
     });
     if (adapters.some((adapter) => adapter.id === selected)) adapterChoice.value = selected;
   } catch (error) {
     report(speechMessage, error.message, true);
   }
   updateGenerate();
+  renderWorkflowOverview();
 }
 
 function renderVoices() {
@@ -222,6 +297,7 @@ async function loadVoices() {
     report(voiceMessage, error.message, true);
   }
   renderVoices();
+  renderWorkflowOverview();
 }
 
 function addRecordingRow() {
@@ -240,18 +316,151 @@ function addRecordingRow() {
   const input = document.createElement('input');
   input.type = 'file';
   input.name = 'recording';
-  input.accept = '.wav,.mp3,.flac,.m4a,.ogg';
+  input.accept = '.wav,.mp3,.flac,.m4a,.ogg,.webm';
   input.required = true;
   fileLabel.append(input);
+  const capture = document.createElement('div');
+  capture.className = 'recording-capture';
+  const record = document.createElement('button');
+  record.type = 'button';
+  record.className = 'outline record-button';
+  record.textContent = '● Record with microphone';
+  const clock = document.createElement('span');
+  clock.className = 'recording-clock';
+  clock.textContent = '00:00';
+  const note = document.createElement('small');
+  note.className = 'recording-note';
+  note.textContent = 'Or choose a file above. Your browser asks for microphone permission only after you press Record.';
+  const preview = document.createElement('audio');
+  preview.className = 'recording-preview';
+  preview.controls = true;
+  preview.preload = 'none';
+  preview.hidden = true;
+  capture.append(record, clock, note);
+  row.append(languageLabel, fileLabel, capture);
+  let recorder;
+  let stream;
+  let chunks = [];
+  let timer;
+  let startedAt = 0;
+  let previewUrl;
+  let overflow = false;
+  const stopClock = () => { if (timer) window.clearInterval(timer); timer = undefined; };
+  const updateClock = () => {
+    const seconds = Math.floor((Date.now() - startedAt) / 1000);
+    clock.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  };
+  const setPreview = (blob) => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = URL.createObjectURL(blob);
+    preview.src = previewUrl;
+    preview.hidden = false;
+  };
+  input.addEventListener('change', () => {
+    const chosen = input.files[0];
+    if (chosen) {
+      note.textContent = `${chosen.name} · ${(chosen.size / 1024 / 1024).toFixed(1)} MB`;
+      setPreview(chosen);
+    }
+  });
+  record.addEventListener('click', async () => {
+    if (recorder?.state === 'recording') {
+      recorder.stop();
+      record.disabled = true;
+      record.textContent = 'Finishing recording…';
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+      note.textContent = 'Microphone recording is unavailable in this browser. Choose an audio file above instead.';
+      return;
+    }
+    if (activeMicrophoneRecorder && activeMicrophoneRecorder.state === 'recording') {
+      note.textContent = 'Stop the other microphone recording before starting another.';
+      return;
+    }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/webm']
+        .find((type) => MediaRecorder.isTypeSupported(type));
+      recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      activeMicrophoneRecorder = recorder;
+      chunks = [];
+      overflow = false;
+      startedAt = Date.now();
+      updateClock();
+      timer = window.setInterval(updateClock, 1000);
+      record.classList.add('is-recording');
+      record.textContent = '■ Stop recording';
+      note.textContent = 'Recording… Speak naturally, then press Stop when you are done.';
+      recorder.addEventListener('dataavailable', (event) => {
+        if (!event.data.size) return;
+        const bytes = chunks.reduce((sum, chunk) => sum + chunk.size, 0) + event.data.size;
+        if (bytes > 256 * 1024 * 1024) {
+          overflow = true;
+          recorder.stop();
+          return;
+        }
+        chunks.push(event.data);
+      });
+      recorder.addEventListener('stop', () => {
+        stream?.getTracks().forEach((track) => track.stop());
+        stopClock();
+        activeMicrophoneRecorder = undefined;
+        record.disabled = false;
+        record.classList.remove('is-recording');
+        record.textContent = '↻ Record again';
+        if (overflow || !chunks.length) {
+          note.textContent = overflow ? 'Recording exceeded the 256 MiB upload limit. Use a shorter session or a compressed file.' : 'No audio was captured. Try again or choose an audio file.';
+          chunks = [];
+          return;
+        }
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        const extension = blob.type.includes('ogg') ? 'ogg' : 'webm';
+        const recordedFile = new File([blob], `studio-recording-${Date.now()}.${extension}`, { type: blob.type });
+        try {
+          const transfer = new DataTransfer();
+          transfer.items.add(recordedFile);
+          input.files = transfer.files;
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          note.textContent = `Recording ready · ${(blob.size / 1024 / 1024).toFixed(1)} MB. Play it back before uploading.`;
+        } catch {
+          note.textContent = 'Recording finished, but this browser cannot attach it to the upload. Please choose an audio file instead.';
+        }
+        chunks = [];
+      }, { once: true });
+      recorder.start(1000);
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop());
+      stopClock();
+      activeMicrophoneRecorder = undefined;
+      record.classList.remove('is-recording');
+      record.textContent = '● Record with microphone';
+      note.textContent = error.name === 'NotAllowedError'
+        ? 'Microphone access was blocked. Allow microphone access for this site, or choose an audio file above.'
+        : `Could not start microphone recording: ${error.message || 'check your microphone and try again.'}`;
+    }
+  });
   const remove = document.createElement('button');
   remove.type = 'button';
   remove.className = 'quiet';
   remove.textContent = 'Remove';
   remove.addEventListener('click', () => {
+    if (recorder?.state === 'recording') recorder.stop();
+    stopClock();
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
     if (recordingRows.children.length > 1) row.remove();
-    else input.value = '';
+    else {
+      input.value = '';
+      preview.hidden = true;
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      previewUrl = undefined;
+      note.textContent = 'Choose an audio file or record a new session.';
+      record.textContent = '● Record with microphone';
+      clock.textContent = '00:00';
+    }
   });
-  row.append(languageLabel, fileLabel, remove);
+  capture.append(preview);
+  row.append(remove);
   recordingRows.append(row);
 }
 
@@ -318,8 +527,19 @@ function renderTrainingItems(recordings, jobs) {
     if (job.metrics?.length) {
       const metric = document.createElement('small');
       const latest = job.metrics.at(-1);
-      metric.textContent = `Epoch ${latest.epoch}: train loss ${latest.train_loss.toFixed(3)} · validation loss ${latest.validation_loss.toFixed(3)}`;
+      const display = (value) => Number.isFinite(Number(value)) ? Number(value).toFixed(3) : '—';
+      metric.textContent = `Epoch ${latest.epoch}: train ${display(latest.train_loss)} · validation ${display(latest.validation_loss)} · golden ${display(latest.golden_loss)} · golden token accuracy ${display(latest.golden_speech_token_accuracy)}`;
       card.append(metric);
+    }
+    if (job.baseline) {
+      const baseline = document.createElement('small');
+      baseline.textContent = `Base V3 held-out baseline: validation loss ${Number(job.baseline.validation_loss).toFixed(3)} · golden loss ${Number(job.baseline.golden_loss).toFixed(3)}`;
+      card.append(baseline);
+    }
+    if (job.overfit_check) {
+      const overfit = document.createElement('small');
+      overfit.textContent = `Single-batch sanity check ${job.overfit_check.passed ? 'passed' : 'failed'}: ${Number(job.overfit_check.initial_loss).toFixed(3)} → ${Number(job.overfit_check.final_loss).toFixed(3)}`;
+      card.append(overfit);
     }
     if (job.logs?.length > 1) {
       const details = document.createElement('details');
@@ -359,7 +579,11 @@ async function refreshTraining() {
       request('/api/training/recordings').then((response) => response.json()),
       request('/api/training/jobs').then((response) => response.json()),
     ]);
+    trainingRecordingSnapshot = recordings;
+    trainingJobSnapshot = jobs;
     renderTrainingItems(recordings, jobs);
+    byId('studio-connection-help').hidden = true;
+    renderWorkflowOverview();
     const active = jobs.some((job) => ['queued', 'running'].includes(job.status));
     if (active && !trainingRefreshTimer) {
       trainingRefreshTimer = window.setInterval(() => refreshTraining().catch(() => {}), 4000);
@@ -375,6 +599,8 @@ async function refreshTraining() {
     if (!adaptersLoaded || newlyCompleted) loadAdapters();
   } catch (error) {
     report(trainingMessage, error.message, true);
+    byId('studio-connection-help').hidden = false;
+    renderWorkflowOverview();
   }
 }
 
@@ -736,12 +962,29 @@ byId('compare-voices').addEventListener('click', async () => {
     };
     const [baseBlob, trainedBlob] = await Promise.all([requestAudio(''), requestAudio(adapterChoice.value)]);
     comparisonUrls.forEach(URL.revokeObjectURL);
-    comparisonUrls = [URL.createObjectURL(baseBlob), URL.createObjectURL(trainedBlob)];
-    byId('base-preview').src = comparisonUrls[0];
-    byId('trained-preview').src = comparisonUrls[1];
-    byId('comparison-label').textContent = `${adapterChoice.value} · ${language.value.toUpperCase()}`;
+    const baseUrl = URL.createObjectURL(baseBlob);
+    const trainedUrl = URL.createObjectURL(trainedBlob);
+    comparisonUrls = [baseUrl, trainedUrl];
+    const baseFirst = crypto.getRandomValues(new Uint8Array(1))[0] % 2 === 0;
+    activeComparison = {
+      id: crypto.randomUUID(),
+      voiceA: baseFirst ? 'base' : 'trained',
+      voiceB: baseFirst ? 'trained' : 'base',
+      adapterId: adapterChoice.value,
+      language: language.value,
+      text: script.value.trim(),
+      referenceVoiceId: selectedId,
+      createdAt: new Date().toISOString(),
+      revealed: false,
+    };
+    byId('base-preview').src = baseFirst ? baseUrl : trainedUrl;
+    byId('trained-preview').src = baseFirst ? trainedUrl : baseUrl;
+    byId('comparison-label').textContent = `${language.value.toUpperCase()} · model labels hidden until review is saved`;
+    byId('blind-review-form').reset();
+    byId('blind-review-form').querySelectorAll('fieldset, input, textarea, button[type="submit"]').forEach((input) => { input.disabled = false; });
+    byId('blind-review-result').hidden = true;
     byId('comparison').hidden = false;
-    report(speechMessage, 'Both previews are ready. Listen and compare speaker similarity and clarity.');
+    report(speechMessage, 'Blind previews are ready. Submit your ratings to reveal their model labels.');
   } catch (error) {
     report(speechMessage, error.message, true);
   } finally {
@@ -752,6 +995,65 @@ byId('compare-voices').addEventListener('click', async () => {
 
 byId('base-preview').addEventListener('play', () => byId('trained-preview').pause());
 byId('trained-preview').addEventListener('play', () => byId('base-preview').pause());
+
+byId('blind-review-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!activeComparison || activeComparison.revealed || !event.currentTarget.reportValidity()) return;
+  const form = new FormData(event.currentTarget);
+  const record = {
+    ...activeComparison,
+    ratings: {
+      speaker_similarity: form.get('speaker'),
+      clarity: form.get('clarity'),
+      naturalness: form.get('naturalness'),
+    },
+    notes: byId('blind-review-notes').value.trim(),
+    revealedAt: new Date().toISOString(),
+  };
+  let reviews = [];
+  try {
+    const storedReviews = JSON.parse(localStorage.getItem('chatterbox-blind-reviews') || '[]');
+    if (Array.isArray(storedReviews)) reviews = storedReviews;
+  } catch { /* Start a clean local review history if storage was edited. */ }
+  reviews.push(record);
+  try { localStorage.setItem('chatterbox-blind-reviews', JSON.stringify(reviews)); } catch {
+    report(byId('blind-review-result'), 'Could not save review in this browser. Download is available only after local storage succeeds.', true);
+    return;
+  }
+  activeComparison.revealed = true;
+  const labelFor = (model) => model === 'base' ? 'Base V3' : `Trained adapter ${record.adapterId}`;
+  byId('blind-review-result').hidden = false;
+  byId('blind-review-result').classList.remove('error');
+  byId('blind-review-result').textContent = `Review saved. Voice A: ${labelFor(record.voiceA)} · Voice B: ${labelFor(record.voiceB)}. Review history is stored only in this browser.`;
+  event.currentTarget.querySelectorAll('fieldset, textarea, button[type="submit"]').forEach((input) => { input.disabled = true; });
+});
+
+byId('download-reviews').addEventListener('click', () => {
+  let reviews = [];
+  try {
+    const storedReviews = JSON.parse(localStorage.getItem('chatterbox-blind-reviews') || '[]');
+    if (Array.isArray(storedReviews)) reviews = storedReviews;
+  } catch { /* Ignore malformed local data. */ }
+  if (!reviews.length) { report(byId('blind-review-result'), 'No saved blind reviews are available yet.', true); return; }
+  const downloadUrl = URL.createObjectURL(new Blob([JSON.stringify(reviews, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = downloadUrl;
+  link.download = 'chatterbox-blind-reviews.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+});
+
+byId('clear-review-history').addEventListener('click', () => {
+  let hasReviews = false;
+  try {
+    const storedReviews = JSON.parse(localStorage.getItem('chatterbox-blind-reviews') || '[]');
+    hasReviews = Array.isArray(storedReviews) && storedReviews.length > 0;
+  } catch { /* Clear malformed local review data too. */ }
+  if (!hasReviews) { report(byId('blind-review-result'), 'There is no saved review history to clear.'); return; }
+  if (!window.confirm('Clear all blind review ratings stored in this browser? Download the JSON file first if you need a copy.')) return;
+  localStorage.removeItem('chatterbox-blind-reviews');
+  report(byId('blind-review-result'), 'Saved blind review history cleared from this browser.');
+});
 
 function clearGeneratedOutput() {
   resultPlayer.pause();
@@ -778,6 +1080,9 @@ function clearComparison() {
   trainedPreview.load();
   comparisonUrls.forEach(URL.revokeObjectURL);
   comparisonUrls = [];
+  activeComparison = undefined;
+  byId('blind-review-form').reset();
+  byId('blind-review-result').hidden = true;
   byId('comparison').hidden = true;
   byId('comparison-label').textContent = 'Same script · same reference';
   report(speechMessage, 'Voice comparison deleted.');

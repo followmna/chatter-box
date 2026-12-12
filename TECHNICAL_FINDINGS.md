@@ -265,9 +265,9 @@ Cold starts: keep `scaledown_window` tuned; optionally pin a warm pool for paid 
 | Product UI/API | Local Studio UI and API support references, training upload, review, jobs, generation | Configure and deploy |
 | Storage + DB | SQLite reference library; Modal Volume v2 stores raw recordings, datasets, jobs, and adapters | Per-user ownership, retention automation, delete-approved-dataset workflow |
 | Dataset preparation | Whisper transcription, VAD, segmentation, metadata, clip playback, transcript edits/approval | Run and inspect with real recordings |
-| Training | Custom V3 T3 LoRA trainer on Modal A10G; frozen S3Gen/VE, progress, metrics, retry cleanup | Run a real pilot and assess results |
+| Training | Custom V3 T3 LoRA trainer on Modal A10G; schema/audio validation before GPU scheduling, leakage-aware held-out splits, token-limit checks, baseline scores, single-batch sanity check, best-checkpoint saving | Run a real pilot and assess results |
 | Personalized inference | Revision/key-validated LoRA loader, base fallback, Studio selection and comparison | Deploy updated service and run with real trained adapter |
-| Monitoring | Per-epoch loss and persistent job status/logs | Listening rubric, WER, alerts |
+| Monitoring | Per-epoch validation and golden loss/token accuracy, persistent job status/logs, evaluation artifact, randomized blind A/B ratings | Real listening, WER/speaker-similarity scoring, alerts |
 
 ---
 
@@ -288,8 +288,8 @@ Cold starts: keep `scaledown_window` tuned; optionally pin a warm pool for paid 
 **Phase A — Personalized training pilot (implementation ready; real run pending)**  
 Prepare reviewed English/Hindi clips, then fine-tune only the V3 T3 transformer with LoRA on Modal A10G. Keep S3Gen, S3Tokenizer, and the speaker encoder frozen. Compare listening samples with the zero-shot voice before productizing the adapter.
 
-**Phase B — Adapter evaluation (comparison UI implemented; listening pending)**  
-Generate identical English and Hindi prompts with the same reference using both base V3 and the trained adapter. Listen for speaker similarity, intelligibility, language/accent stability, and overfitting. Keep a held-out validation set and retain the base model if the adapter does not improve the voice.
+**Phase B — Adapter evaluation (automatic checks and blind comparison implemented; real listening pending)**  
+Training makes deterministic train/validation/golden splits, evaluates base V3 and the selected best-validation adapter on held-out token loss and accuracy, and records a single-batch optimizer sanity check. Studio generates identical prompts with the same reference, randomizes Voice A/B, and records human ratings before revealing the labels. Token metrics are not acoustic or perceptual quality scores; a real speaker must listen for similarity, intelligibility, language/accent stability, and overfitting. A curated golden set, ASR WER, and speaker-similarity metric remain future work.
 
 **Phase C — Personalized inference (code implemented; deployment pending)**  
 The Modal inference loader validates and loads a per-voice LoRA adapter. Studio can select base V3 or an adapter and request a same-reference comparison. Keep zero-shot generation available while an adapter is being evaluated.
@@ -303,11 +303,11 @@ Deploy the updated Modal inference and personalization apps, configure the Studi
 
 ## 9. Implementation status and next steps
 
-**2026-12-12 update.** The [Modal inference service](modal_service/README.md) was previously deployed and its base V3 API produced valid 24 kHz WAV outputs in both languages. This turn adds adapter loading/switching to inference, a separately authenticated Modal preparation/training API, persistent job status and progress, transcript review/approval, duplicate prevention, retry recovery, and source-recording deletion with approved-dataset protection. Studio now has a training section, transcript clip playback/editor, status/log display, completed-adapter selection, and base-versus-trained preview. The CLI now uses the API instead of calling unhydrated Modal functions directly.
+**2026-12-13 update.** The [Modal inference service](modal_service/README.md) was previously deployed and its base V3 API produced valid 24 kHz WAV outputs in both languages. The project includes adapter loading/switching, a separately authenticated preparation/training API, persistent job status/progress, transcript review/approval, duplicate prevention, retry recovery, and protected recording deletion. New training gates validate the CSV manifest and WAV properties before dispatching to GPU; splits are recording-grouped or chronological with purge gaps and duplicate-transcript filtering; token overflows now fail explicitly. Training records base validation/golden loss and speech-token accuracy, runs and restores a single-clip overfit sanity probe, tracks per-epoch held-out metrics, and saves an evaluation artifact with the best-validation adapter. Studio blind A/B review randomizes base/adapter labels, collects human ratings before reveal, and supports local JSON export.
 
-Local checks: six pytest cases pass for trainer/inference adapter key and output compatibility, base restoration, dataset approval/path validation, Studio upload and adapter forwarding, Modal route/auth construction, transcript approval, active-job duplicate rejection, failed-job retry, and approved-dataset deletion protection. Python compilation and JavaScript syntax checks pass. These checks use synthetic data and mocked Modal requests; they do **not** validate Whisper, A10G training, checkpoint quality, or real Chatterbox inference with a personal adapter.
+Local checks use synthetic data and mocked Modal requests. They cover trainer/inference adapter key and output compatibility, base restoration, approval and upload/job lifecycles, schema/audio-header validation, path safety, recording/time split leakage controls, token-length failures, and rejecting a malformed dataset before GPU dispatch. These checks do **not** validate Whisper, A10G optimization behavior, checkpoint quality, or personal-voice inference.
 
-Still open: provide real recordings and a separate reference; explicitly run transcription and training; inspect loss and listen to base-versus-adapter English/Hindi output; deploy the updated `modal_service/app.py` and `modal_service/training_app.py`; configure API URLs on Studio; then deploy the Studio when ready. The pilot has not been trained and no user audio was available. Per-user tenant isolation, automated retention, and deletion of protected approved datasets remain product-hardening items.
+Still open: provide real recordings and a separate reference; explicitly run transcription and training; inspect evaluation metrics and complete blind listening for English/Hindi; optionally curate a fixed golden benchmark and add ASR WER/speaker-similarity scoring; deploy the updated Modal files; configure API URLs on Studio; then deploy Studio. The pilot has not been trained and no personal audio was available. Per-user tenant isolation, automated retention, and deletion of protected approved datasets remain product-hardening items.
 
 ---
 

@@ -14,7 +14,7 @@ SUPPORTED_LANGUAGES = {"en", "hi"}
 TARGET_MODULES = {"q_proj", "v_proj"}
 DATASET_COLUMNS = [
     "clip_id", "recording_id", "file_name", "transcription", "duration_seconds",
-    "language_id", "review_status",
+    "language_id", "review_status", "segment_start_seconds", "segment_end_seconds",
 ]
 JOB_MOUNT = f"{TRAINING_MOUNT}/jobs"
 MAX_RECORDING_BYTES = 256 * 1024 * 1024
@@ -124,6 +124,242 @@ def _safe_child(root, relative_path):
     if not result.is_relative_to(root_path):
         raise ValueError(f"Path must stay within the training volume: {relative_path}")
     return result
+
+
+def _normalized_transcript(text: str) -> str:
+    import unicodedata
+
+    return "".join(
+        char for char in unicodedata.normalize("NFKC", text).casefold()
+        if char.isalnum()
+    )
+
+
+def split_dataset_rows(rows: list[dict], seed: int = 42, purge_clips: int = 1) -> dict:
+    """Create deterministic train/validation/golden splits without adjacent-clip leakage."""
+    import random
+
+    if not rows:
+        raise ValueError("Dataset contains no rows to split.")
+    recording_ids = sorted({str(row.get("recording_id", "")).strip() for row in rows})
+    if "" in recording_ids:
+        raise ValueError("Every dataset row must have a recording_id for leakage checks.")
+
+    splits = {name: [] for name in ("train", "validation", "golden")}
+    excluded = []
+    if len(recording_ids) >= 3:
+        shuffled = recording_ids[:]
+        random.Random(seed).shuffle(shuffled)
+        train_count = max(1, round(len(shuffled) * 0.8))
+        validation_count = max(1, round(len(shuffled) * 0.1))
+        while train_count + validation_count >= len(shuffled):
+            if train_count > 1:
+                train_count -= 1
+            else:
+                validation_count -= 1
+        assignment = {
+            **{recording: "train" for recording in shuffled[:train_count]},
+            **{recording: "validation" for recording in shuffled[train_count:train_count + validation_count]},
+            **{recording: "golden" for recording in shuffled[train_count + validation_count:]},
+        }
+        for row in rows:
+            splits[assignment[str(row["recording_id"]).strip()]].append(row)
+        split_method = "recording_group"
+    else:
+        # A single/few long source recordings are split chronologically. Whole clips
+        # around each boundary are purged so train and held-out audio never overlap.
+        if any(
+            not str(row.get("segment_start_seconds", "")).strip()
+            or not str(row.get("segment_end_seconds", "")).strip()
+            for row in rows
+        ):
+            raise ValueError(
+                "This dataset lacks segment timing required for leakage-safe temporal splits. "
+                "Re-prepare it with the current version before training."
+            )
+        grouped = {recording: [] for recording in recording_ids}
+        for row in rows:
+            grouped[str(row["recording_id"]).strip()].append(row)
+        for recording, recording_rows in grouped.items():
+            recording_rows.sort(key=lambda row: (
+                float(row.get("segment_start_seconds") or 0),
+                float(row.get("segment_end_seconds") or 0),
+                str(row.get("clip_id", "")),
+            ))
+            count = len(recording_rows)
+            first_boundary = round(count * 0.8)
+            second_boundary = round(count * 0.9)
+            if first_boundary <= purge_clips or second_boundary - first_boundary <= 2 * purge_clips or count - second_boundary <= purge_clips:
+                raise ValueError(
+                    "Not enough clips per recording for leakage-safe train, validation, and golden splits; "
+                    "add more recordings or shorter reviewed clips."
+                )
+            for index, row in enumerate(recording_rows):
+                if index < first_boundary - purge_clips:
+                    splits["train"].append(row)
+                elif first_boundary + purge_clips <= index < second_boundary - purge_clips:
+                    splits["validation"].append(row)
+                elif index >= second_boundary + purge_clips:
+                    splits["golden"].append(row)
+                else:
+                    excluded.append({"clip_id": row.get("clip_id"), "reason": "purged at temporal split boundary"})
+        split_method = "chronological_with_clip_purge"
+
+    # Exact repeated text can cross a temporal split even when audio does not.
+    # Keep the first occurrence in training/evaluation order and exclude later copies.
+    seen_text = set()
+    for split_name in ("train", "validation", "golden"):
+        unique = []
+        for row in splits[split_name]:
+            key = _normalized_transcript(str(row.get("transcription", "")))
+            if key and key in seen_text:
+                excluded.append({"clip_id": row.get("clip_id"), "reason": "duplicate transcript across splits"})
+                continue
+            if key:
+                seen_text.add(key)
+            unique.append(row)
+        splits[split_name] = unique
+
+    for split_name in ("train", "validation", "golden"):
+        if not splits[split_name]:
+            raise ValueError(f"Leakage-safe split produced no {split_name} clips; add more distinct recordings.")
+    assigned_ids = [str(row.get("clip_id", "")) for values in splits.values() for row in values]
+    if len(assigned_ids) != len(set(assigned_ids)):
+        raise ValueError("A clip was assigned to more than one split.")
+    split_recordings = {name: {str(row["recording_id"]) for row in values} for name, values in splits.items()}
+    if len(recording_ids) >= 3 and any(
+        split_recordings[left] & split_recordings[right]
+        for left, right in (("train", "validation"), ("train", "golden"), ("validation", "golden"))
+    ):
+        raise ValueError("Recording-level data leakage detected between splits.")
+    if len(recording_ids) < 3:
+        for recording in recording_ids:
+            intervals = []
+            for name in ("train", "validation", "golden"):
+                for row in splits[name]:
+                    if str(row["recording_id"]).strip() == recording:
+                        intervals.append((float(row["segment_start_seconds"]), float(row["segment_end_seconds"]), name))
+            intervals.sort()
+            for left, right in zip(intervals, intervals[1:]):
+                if left[1] > right[0]:
+                    raise ValueError("Audio segment overlap detected between dataset splits.")
+    return {
+        **splits,
+        "method": split_method,
+        "excluded": excluded,
+        "recording_ids": {name: sorted(values) for name, values in split_recordings.items()},
+    }
+
+
+def validate_token_lengths(text_length: int, speech_length: int, max_text: int, max_speech: int, clip_id: str) -> None:
+    if text_length < 1 or speech_length < 1:
+        raise ValueError(f"{clip_id} produced an empty text or speech token sequence.")
+    if text_length > max_text:
+        raise ValueError(
+            f"{clip_id} has {text_length} text tokens; the V3 limit is {max_text}. "
+            "Shorten and re-review its transcript; training does not truncate text."
+        )
+    if speech_length > max_speech:
+        raise ValueError(
+            f"{clip_id} has {speech_length} speech tokens; the V3 limit is {max_speech}. "
+            "Split the audio into shorter clips; training does not truncate audio."
+        )
+
+
+def validate_training_manifest(data_dir, rows: list[dict]) -> float:
+    """Validate reviewed CSV metadata and prepared WAV files before expensive GPU work."""
+    import math
+    import wave
+
+    required = {
+        "clip_id", "recording_id", "file_name", "transcription", "duration_seconds",
+        "language_id", "review_status",
+    }
+    if not rows:
+        raise ValueError("Dataset metadata.csv contains no clips.")
+    clip_ids, file_names = set(), set()
+    total_seconds = 0.0
+    for line, row in enumerate(rows, 2):
+        missing = required - {key for key, value in row.items() if value is not None}
+        if missing:
+            raise ValueError(f"metadata.csv line {line} is missing fields: {sorted(missing)}")
+        clip_id = str(row["clip_id"]).strip()
+        if not clip_id or clip_id in clip_ids:
+            raise ValueError(f"metadata.csv line {line} has a missing or duplicate clip_id.")
+        clip_ids.add(clip_id)
+        if not str(row["recording_id"]).strip():
+            raise ValueError(f"metadata.csv line {line} needs a recording_id for split checks.")
+        file_name = str(row["file_name"]).strip()
+        if not file_name or file_name in file_names:
+            raise ValueError(f"metadata.csv line {line} has a missing or duplicate file_name.")
+        file_names.add(file_name)
+        if str(row["review_status"]).strip().lower() != "approved":
+            raise ValueError("Review every transcript and set review_status=approved before training.")
+        language = str(row["language_id"]).strip().lower()
+        transcript = str(row["transcription"]).strip()
+        if language not in SUPPORTED_LANGUAGES or not transcript:
+            raise ValueError(f"metadata.csv line {line} needs text and language_id en or hi.")
+        if len(transcript) > 2000:
+            raise ValueError(f"metadata.csv line {line} transcript exceeds 2,000 characters.")
+        try:
+            duration = float(row["duration_seconds"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"metadata.csv line {line} has an invalid duration.") from exc
+        if not math.isfinite(duration) or not 1.0 <= duration <= 30.0:
+            raise ValueError(f"metadata.csv line {line} duration must be from 1 to 30 seconds.")
+        clip_path = _safe_child(data_dir, file_name)
+        if not clip_path.is_file() or clip_path.suffix.lower() != ".wav":
+            raise FileNotFoundError(f"Dataset clip is missing or not WAV: {file_name}")
+        try:
+            with wave.open(str(clip_path), "rb") as wav:
+                actual_duration = wav.getnframes() / wav.getframerate()
+                valid_format = wav.getnchannels() == 1 and wav.getframerate() == 16000 and wav.getsampwidth() == 2
+        except (wave.Error, EOFError, ZeroDivisionError) as exc:
+            raise ValueError(f"Dataset clip is not a valid PCM WAV: {file_name}") from exc
+        if not valid_format or abs(actual_duration - duration) > 0.25:
+            raise ValueError(f"Dataset clip schema or duration does not match metadata: {file_name}")
+        total_seconds += duration
+    return total_seconds
+
+
+def overfit_single_batch(model, parameters, loss_fn, learning_rate: float, steps: int = 5) -> dict:
+    """Smoke-check differentiability/optimizer progress, then restore starting weights."""
+    import math
+    import torch
+
+    trainable = list(parameters)
+    if not trainable or steps < 1:
+        raise ValueError("Single-batch check needs trainable parameters and at least one step.")
+    model.eval()
+    with torch.no_grad():
+        initial_loss = float(loss_fn().detach().cpu())
+    saved_weights = [parameter.detach().clone() for parameter in trainable]
+    optimizer = torch.optim.AdamW(trainable, lr=max(learning_rate * 5, 1e-4), weight_decay=0)
+    try:
+        model.train()
+        for _ in range(steps):
+            optimizer.zero_grad(set_to_none=True)
+            loss = loss_fn()
+            if not torch.isfinite(loss):
+                raise RuntimeError("Single-batch sanity test produced a non-finite loss.")
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(trainable, 1.0)
+            optimizer.step()
+        model.eval()
+        with torch.no_grad():
+            final_loss = float(loss_fn().detach().cpu())
+    finally:
+        with torch.no_grad():
+            for parameter, saved in zip(trainable, saved_weights):
+                parameter.copy_(saved)
+        model.eval()
+        del optimizer, saved_weights
+    return {
+        "initial_loss": initial_loss,
+        "final_loss": final_loss,
+        "steps": steps,
+        "passed": math.isfinite(final_loss) and final_loss < initial_loss,
+    }
 
 
 @app.cls(
@@ -302,6 +538,8 @@ class DatasetPreparer:
                             "duration_seconds": f"{len(clip) / 16000:.3f}",
                             "language_id": language,
                             "review_status": "needs_review",
+                            "segment_start_seconds": f"{start:.3f}",
+                            "segment_end_seconds": f"{end:.3f}",
                         }
                     )
                     if not reviewed:
@@ -496,7 +734,7 @@ class T3FineTuner:
         if missing:
             raise ValueError(f"metadata.csv is missing columns: {sorted(missing)}")
 
-        total_seconds = 0.0
+        total_seconds = validate_training_manifest(data_dir, rows)
         normalized_rows = []
         for row in rows:
             if row["review_status"].strip().lower() != "approved":
@@ -513,8 +751,7 @@ class T3FineTuner:
             duration = float(row["duration_seconds"])
             if not 1.0 <= duration <= 30.0:
                 raise ValueError(f"{clip_path.name} must be between 1 and 30 seconds.")
-            total_seconds += duration
-            normalized_rows.append((clip_path, text, language))
+            normalized_rows.append((clip_path, text, language, row.get("clip_id") or clip_path.stem))
         if total_seconds < 30 * 60:
             raise ValueError(
                 f"Approved speech totals {total_seconds / 60:.1f} minutes. "
@@ -539,12 +776,21 @@ class T3FineTuner:
         tokenizer = self.model.tokenizer
         speech_tokenizer = self.model.s3gen.tokenizer
 
+        splits = split_dataset_rows(rows, seed=seed)
+        split_ids = {
+            name: {str(row["clip_id"]) for row in splits[name]}
+            for name in ("train", "validation", "golden")
+        }
         prepared = []
-        for clip_path, text, language in normalized_rows:
+        for clip_path, text, language, clip_id in normalized_rows:
             audio_16k, _ = self._load_audio(clip_path)
             text_tokens = tokenizer.text_to_tokens(
                 punc_norm(text), language_id=language
             ).long().to("cuda")
+            validate_token_lengths(
+                int(text_tokens.numel()), 1, int(t3.hp.max_text_tokens),
+                int(t3.hp.max_speech_tokens), clip_id,
+            )
             text_tokens = F.pad(text_tokens, (1, 1), value=0)
             text_tokens[0, 0] = t3.hp.start_text_token
             text_tokens[0, -1] = t3.hp.stop_text_token
@@ -552,9 +798,20 @@ class T3FineTuner:
             speech_tokens = speech_tokens[0, : int(lengths[0])].long().to("cuda")
             if not len(speech_tokens):
                 continue
-            prepared.append((text_tokens, speech_tokens))
+            validate_token_lengths(
+                int(text_tokens.numel()) - 2, int(speech_tokens.numel()),
+                int(t3.hp.max_text_tokens), int(t3.hp.max_speech_tokens), clip_id,
+            )
+            prepared.append((text_tokens, speech_tokens, clip_id))
         if len(prepared) < 2:
             raise ValueError("At least two usable approved training clips are required.")
+
+        prepared_indices = {
+            name: [i for i, item in enumerate(prepared) if item[2] in clip_ids]
+            for name, clip_ids in split_ids.items()
+        }
+        if any(not prepared_indices[name] for name in ("train", "validation", "golden")):
+            raise ValueError("Token validation left an empty train, validation, or golden split.")
 
         # Speech tokens and the reference condition are ready, so free the decoder and
         # speaker encoder before backpropagating through the 520M-parameter T3.
@@ -569,13 +826,9 @@ class T3FineTuner:
             weight_decay=0.01,
         )
 
-        indices = list(range(len(prepared)))
-        random.shuffle(indices)
-        validation_count = max(1, round(len(indices) * 0.1))
-        validation_indices = set(indices[:validation_count])
-        training_indices = indices[validation_count:]
-        if not training_indices:
-            raise ValueError("Dataset needs both training and validation clips.")
+        training_indices = prepared_indices["train"]
+        validation_indices = prepared_indices["validation"]
+        golden_indices = prepared_indices["golden"]
 
         updates_per_epoch = math.ceil(
             len(training_indices) / gradient_accumulation_steps
@@ -604,7 +857,7 @@ class T3FineTuner:
         global_step = 0
         started = time.time()
 
-        def calculate_loss(text_tokens, target_tokens):
+        def calculate_loss(text_tokens, target_tokens, *, return_accuracy=False):
             start_token = torch.full(
                 (1, 1), t3.hp.start_speech_token, device="cuda", dtype=torch.long
             )
@@ -629,15 +882,78 @@ class T3FineTuner:
                     :, first_speech_position:first_speech_position + labels.numel()
                 ]
                 logits = t3.speech_head(hidden).float()
-                return F.cross_entropy(logits.reshape(-1, logits.size(-1)), labels)
+                flat_logits = logits.reshape(-1, logits.size(-1))
+                loss = F.cross_entropy(flat_logits, labels)
+                if return_accuracy:
+                    accuracy = (flat_logits.argmax(dim=-1) == labels).float().mean()
+                    return loss, accuracy
+                return loss
 
+        def evaluate_indices(indices):
+            losses, accuracies = [], []
+            t3.eval()
+            with torch.no_grad():
+                for index in indices:
+                    text_tokens, speech_tokens, _ = prepared[index]
+                    loss, accuracy = calculate_loss(
+                        text_tokens, speech_tokens, return_accuracy=True
+                    )
+                    losses.append(float(loss.cpu()))
+                    accuracies.append(float(accuracy.cpu()))
+            return {
+                "loss": sum(losses) / len(losses),
+                "speech_token_accuracy": sum(accuracies) / len(accuracies),
+            }
+
+        baseline_validation = evaluate_indices(validation_indices)
+        baseline_golden = evaluate_indices(golden_indices)
+        baseline = {
+            "validation_loss": baseline_validation["loss"],
+            "validation_speech_token_accuracy": baseline_validation["speech_token_accuracy"],
+            "golden_loss": baseline_golden["loss"],
+            "golden_speech_token_accuracy": baseline_golden["speech_token_accuracy"],
+        }
+        if job_id:
+            _update_job(
+                job_id,
+                status="running",
+                message="Baseline measured on held-out validation and golden clips.",
+                phase="baseline",
+                baseline=baseline,
+                split_counts={name: len(prepared_indices[name]) for name in prepared_indices},
+            )
+
+        probe_index = training_indices[0]
+        probe_text, probe_speech, _ = prepared[probe_index]
+        trainable = [parameter for parameter in t3.parameters() if parameter.requires_grad]
+        overfit_check = overfit_single_batch(
+            t3,
+            trainable,
+            lambda: calculate_loss(probe_text, probe_speech),
+            learning_rate,
+            steps=5,
+        )
+        torch.cuda.empty_cache()
+        if not overfit_check["passed"]:
+            raise RuntimeError(
+                "Single-batch sanity test failed because loss did not decrease. "
+                "Check model loading, LoRA targets, and optimizer before continuing."
+            )
+        if job_id:
+            _update_job(
+                job_id,
+                status="running",
+                message=f"Single-batch sanity check passed ({overfit_check['initial_loss']:.4f} → {overfit_check['final_loss']:.4f}).",
+                phase="training",
+                overfit_check=overfit_check,
+            )
         optimizer.zero_grad(set_to_none=True)
         for epoch in range(epochs):
             random.shuffle(training_indices)
             t3.train()
             epoch_losses = []
             for position, index in enumerate(training_indices):
-                text_tokens, speech_tokens = prepared[index]
+                text_tokens, speech_tokens, _ = prepared[index]
                 loss = calculate_loss(text_tokens, speech_tokens)
                 if not torch.isfinite(loss):
                     raise RuntimeError(f"Non-finite loss at epoch {epoch + 1}.")
@@ -666,19 +982,18 @@ class T3FineTuner:
                         sum(epoch_losses) / len(epoch_losses),
                     )
 
-            t3.eval()
-            validation_losses = []
-            with torch.no_grad():
-                for index in validation_indices:
-                    loss = calculate_loss(*prepared[index])
-                    validation_losses.append(float(loss.cpu()))
-            validation_loss = sum(validation_losses) / len(validation_losses)
+            validation_result = evaluate_indices(validation_indices)
+            golden_result = evaluate_indices(golden_indices)
+            validation_loss = validation_result["loss"]
             epoch_train_loss = sum(epoch_losses) / len(epoch_losses)
             metrics.append(
                 {
                     "epoch": epoch + 1,
                     "train_loss": epoch_train_loss,
                     "validation_loss": validation_loss,
+                    "validation_speech_token_accuracy": validation_result["speech_token_accuracy"],
+                    "golden_loss": golden_result["loss"],
+                    "golden_speech_token_accuracy": golden_result["speech_token_accuracy"],
                     "learning_rate": scheduler.get_last_lr()[0],
                 }
             )
@@ -694,6 +1009,8 @@ class T3FineTuner:
                     metrics=metrics,
                     current_train_loss=epoch_train_loss,
                     current_validation_loss=validation_loss,
+                    current_golden_loss=golden_result["loss"],
+                    baseline=baseline,
                 )
             log.info(
                 "voice=%s epoch=%d train_loss=%.4f validation_loss=%.4f",
@@ -727,6 +1044,9 @@ class T3FineTuner:
                             "scaling": alpha / rank,
                             "best_epoch": epoch + 1,
                             "validation_loss": validation_loss,
+                            "baseline_validation_loss": baseline["validation_loss"],
+                            "baseline_golden_loss": baseline["golden_loss"],
+                            "golden_loss": golden_result["loss"],
                             "training_minutes": round(total_seconds / 60, 2),
                             "clips": len(prepared),
                             "dataset_id": dataset_id,
@@ -744,6 +1064,47 @@ class T3FineTuner:
             )
             training_volume.commit()
 
+        from safetensors.torch import load_file
+
+        best_state = load_file(str(artifact_dir / "adapter.safetensors"), device="cuda")
+        with torch.no_grad():
+            for module_path, adapter in adapters.items():
+                adapter.lora_A.weight.copy_(best_state[f"{module_path}.lora_A.weight"])
+                adapter.lora_B.weight.copy_(best_state[f"{module_path}.lora_B.weight"])
+        final_validation = evaluate_indices(validation_indices)
+        final_golden = evaluate_indices(golden_indices)
+        split_summary = {
+            "method": splits["method"],
+            "counts": {name: len(prepared_indices[name]) for name in prepared_indices},
+            "recording_ids": splits["recording_ids"],
+            "excluded_count": len(splits["excluded"]),
+            "excluded": splits["excluded"],
+        }
+        evaluation = {
+            "baseline": baseline,
+            "best_adapter": {
+                "validation_loss": final_validation["loss"],
+                "validation_speech_token_accuracy": final_validation["speech_token_accuracy"],
+                "golden_loss": final_golden["loss"],
+                "golden_speech_token_accuracy": final_golden["speech_token_accuracy"],
+            },
+            "golden_loss_delta": final_golden["loss"] - baseline["golden_loss"],
+            "golden_loss_relative_change": (
+                (final_golden["loss"] - baseline["golden_loss"]) / baseline["golden_loss"]
+                if baseline["golden_loss"] else None
+            ),
+            "task_metric_note": (
+                "Speech-token accuracy and cross-entropy assess held-out token prediction; "
+                "they do not establish speaker similarity, naturalness, or intelligibility."
+            ),
+            "overfit_single_batch": overfit_check,
+            "split": split_summary,
+        }
+        (artifact_dir / "evaluation.json").write_text(
+            json.dumps(evaluation, indent=2), encoding="utf-8"
+        )
+        training_volume.commit()
+
         summary = {
             "voice_id": voice_id,
             "dataset_id": dataset_id,
@@ -752,6 +1113,13 @@ class T3FineTuner:
             "metrics_path": f"voices/{voice_id}/metrics.json",
             "epochs": epochs,
             "best_validation_loss": best_validation_loss,
+            "baseline_validation_loss": baseline["validation_loss"],
+            "baseline_golden_loss": baseline["golden_loss"],
+            "final_golden_loss": final_golden["loss"],
+            "final_golden_speech_token_accuracy": final_golden["speech_token_accuracy"],
+            "overfit_check": overfit_check,
+            "evaluation_path": f"voices/{voice_id}/evaluation.json",
+            "split": split_summary,
             "training_minutes": round(total_seconds / 60, 2),
             "clips": len(prepared),
             "rank": rank,
@@ -962,7 +1330,7 @@ class TrainingAPI:
                 raise HTTPException(422, "Upload one to eight recordings with one language per file.")
             job_id = uuid.uuid4().hex[:16]
             prepared_recordings = []
-            allowed_extensions = {".wav", ".mp3", ".flac", ".m4a", ".ogg"}
+            allowed_extensions = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".webm"}
             total_bytes = 0
             for upload, language in zip(recordings, languages):
                 language = language.strip().lower()
@@ -1046,7 +1414,7 @@ class TrainingAPI:
             training_volume.reload()
             root = _safe_child(TRAINING_MOUNT, f"voices/{voice_id}")
             result = {}
-            for name in ("summary.json", "adapter_config.json", "metrics.json"):
+            for name in ("summary.json", "adapter_config.json", "metrics.json", "evaluation.json"):
                 value = _read_json(root / name)
                 if value is not None:
                     result[name.removesuffix(".json")] = value
@@ -1058,7 +1426,7 @@ class TrainingAPI:
         def download_voice_artifact(voice_id: str, name: str):
             if (
                 not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", voice_id)
-                or name not in {"adapter.safetensors", "adapter_config.json", "metrics.json", "summary.json"}
+                or name not in {"adapter.safetensors", "adapter_config.json", "metrics.json", "summary.json", "evaluation.json"}
             ):
                 raise HTTPException(404, "Artifact not found.")
             path = _safe_child(TRAINING_MOUNT, f"voices/{voice_id}/{name}")
@@ -1229,6 +1597,17 @@ class TrainingAPI:
             dataset_info = _read_json(dataset_dir / "dataset.json")
             if not dataset_info or dataset_info.get("status") != "approved":
                 raise HTTPException(409, "Approve every transcript in a 30-minute dataset before training.")
+            try:
+                with (dataset_dir / "metadata.csv").open(newline="", encoding="utf-8-sig") as handle:
+                    manifest_rows = list(csv.DictReader(handle))
+                approved_seconds = validate_training_manifest(dataset_dir, manifest_rows)
+                if approved_seconds < 30 * 60:
+                    raise ValueError(
+                        f"Approved clips total {approved_seconds / 60:.1f} minutes; at least 30 minutes are required."
+                    )
+                split_dataset_rows(manifest_rows, seed=42)
+            except (ValueError, FileNotFoundError) as exc:
+                raise HTTPException(422, f"Dataset validation failed before GPU scheduling: {exc}") from exc
             jobs_root = Path(JOB_MOUNT)
             for job_path in jobs_root.glob("*.json"):
                 existing = _read_json(job_path, {})

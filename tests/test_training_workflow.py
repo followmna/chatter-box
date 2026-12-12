@@ -1,11 +1,19 @@
 import csv
+import wave
 
 import pytest
 import torch
 from torch import nn
 
 from modal_service.app import _load_inference_lora
-from modal_service.training_app import TrainingAPI, _install_lora
+from modal_service.training_app import (
+    TrainingAPI,
+    _install_lora,
+    overfit_single_batch,
+    split_dataset_rows,
+    validate_token_lengths,
+    validate_training_manifest,
+)
 from studio.train_voice import validate_dataset
 
 
@@ -66,13 +74,17 @@ def _write_dataset(path, status):
     rows = []
     for index in range(60):
         filename = f"audio/clip-{index:03}.wav"
-        (path / filename).write_bytes(b"sample")
+        with wave.open(str(path / filename), "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(16000)
+            wav.writeframes(b"\0\0" * 16000)
         rows.append({
             "clip_id": f"clip-{index:03}",
             "recording_id": "recording-a",
             "file_name": filename,
             "transcription": "A reviewed sample sentence.",
-            "duration_seconds": "30",
+            "duration_seconds": "1",
             "language_id": "en",
             "review_status": status,
         })
@@ -88,8 +100,8 @@ def test_dataset_validation_requires_manual_approval(tmp_path):
         validate_dataset(tmp_path)
 
     _write_dataset(tmp_path, "approved")
-    summary, rows = validate_dataset(tmp_path)
-    assert summary == {"clips": 60, "minutes": 30.0}
+    summary, rows = validate_dataset(tmp_path, minimum_minutes=1)
+    assert summary == {"clips": 60, "minutes": 1.0}
     assert len(rows) == 60
 
 
@@ -100,6 +112,154 @@ def test_dataset_validation_rejects_path_escape(tmp_path):
     metadata.write_text(content.replace("audio/clip-000.wav", "../../outside.wav"), encoding="utf-8-sig")
     with pytest.raises(ValueError, match="unsafe"):
         validate_dataset(tmp_path)
+
+
+def test_recording_group_split_prevents_recording_leakage_and_is_deterministic():
+    rows = [
+        {
+            "clip_id": f"clip-{recording}-{index}",
+            "recording_id": f"recording-{recording}",
+            "transcription": f"Unique sentence number {recording} clip {index}.",
+            "segment_start_seconds": str(index * 4),
+            "segment_end_seconds": str(index * 4 + 3),
+        }
+        for recording in range(5)
+        for index in range(4)
+    ]
+    first = split_dataset_rows(rows, seed=77)
+    second = split_dataset_rows(rows, seed=77)
+    assert first["recording_ids"] == second["recording_ids"]
+    assert first["method"] == "recording_group"
+    for left, right in (("train", "validation"), ("train", "golden"), ("validation", "golden")):
+        assert set(first["recording_ids"][left]).isdisjoint(first["recording_ids"][right])
+    golden_recording = first["recording_ids"]["golden"][0]
+    golden_row = next(row for row in rows if row["recording_id"] == golden_recording)
+    train_text = next(row["transcription"] for row in rows if row["recording_id"] in first["recording_ids"]["train"])
+    golden_row["transcription"] = train_text
+    deduplicated = split_dataset_rows(rows, seed=77)
+    assert any(item["reason"] == "duplicate transcript across splits" for item in deduplicated["excluded"])
+    for left, right in (("train", "validation"), ("train", "golden"), ("validation", "golden")):
+        left_text = {row["transcription"].casefold() for row in deduplicated[left]}
+        right_text = {row["transcription"].casefold() for row in deduplicated[right]}
+        assert left_text.isdisjoint(right_text)
+
+
+def test_single_recording_split_is_chronological_with_purged_clips():
+    rows = [
+        {
+            "clip_id": f"clip-{index:03}",
+            "recording_id": "one-long-recording",
+            "transcription": f"unique words in segment {index}",
+            "segment_start_seconds": str(index * 16),
+            "segment_end_seconds": str(index * 16 + 15),
+        }
+        for index in range(50)
+    ]
+    result = split_dataset_rows(rows, seed=19)
+    assert result["method"] == "chronological_with_clip_purge"
+    train = {row["clip_id"] for row in result["train"]}
+    validation = {row["clip_id"] for row in result["validation"]}
+    golden = {row["clip_id"] for row in result["golden"]}
+    assert train.isdisjoint(validation | golden)
+    assert validation.isdisjoint(golden)
+    assert result["excluded"]
+
+
+def test_token_length_validation_refuses_silent_truncation():
+    validate_token_lengths(200, 300, max_text=2048, max_speech=4096, clip_id="clip-ok")
+    with pytest.raises(ValueError, match="Shorten and re-review"):
+        validate_token_lengths(2049, 300, max_text=2048, max_speech=4096, clip_id="clip-long-text")
+    with pytest.raises(ValueError, match="shorter clips"):
+        validate_token_lengths(200, 4097, max_text=2048, max_speech=4096, clip_id="clip-long-audio")
+
+
+def test_single_batch_overfit_check_decreases_loss_and_restores_weights():
+    model = nn.Linear(1, 1, bias=False)
+    original = model.weight.detach().clone()
+    check = overfit_single_batch(
+        model,
+        model.parameters(),
+        lambda: (model(torch.ones(1, 1)) - 2).square().mean(),
+        learning_rate=1e-3,
+        steps=5,
+    )
+    assert check["passed"]
+    assert check["final_loss"] < check["initial_loss"]
+    torch.testing.assert_close(model.weight, original)
+
+
+def test_training_manifest_validates_schema_and_audio_headers(tmp_path):
+    (tmp_path / "audio").mkdir()
+    rows = []
+    for index in range(2):
+        filename = f"audio/{index}.wav"
+        with wave.open(str(tmp_path / filename), "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(16000)
+            wav.writeframes(b"\0\0" * 16000)
+        rows.append({
+            "clip_id": str(index), "recording_id": "session-a", "file_name": filename,
+            "transcription": f"Reviewed sentence {index}.", "duration_seconds": "1",
+            "language_id": "en", "review_status": "approved",
+        })
+    assert validate_training_manifest(tmp_path, rows) == 2
+    duplicate_path = [dict(rows[0]), dict(rows[1])]
+    duplicate_path[1]["file_name"] = duplicate_path[0]["file_name"]
+    with pytest.raises(ValueError, match="duplicate file_name"):
+        validate_training_manifest(tmp_path, duplicate_path)
+
+
+def test_training_api_rejects_bad_manifest_before_gpu_dispatch(tmp_path, monkeypatch):
+    import json
+    import modal_service.training_app as training
+    from fastapi.testclient import TestClient
+    from types import SimpleNamespace
+
+    calls = []
+    class FakeTrainingJob:
+        @staticmethod
+        def spawn(*args):
+            calls.append(args)
+            return SimpleNamespace(object_id="should-not-run")
+
+    dataset_id = "0123456789abcdef"
+    dataset = tmp_path / "datasets" / dataset_id
+    (dataset / "audio").mkdir(parents=True)
+    (dataset / "dataset.json").write_text(json.dumps({
+        "id": dataset_id, "status": "approved", "total_minutes": 30,
+        "training_started": False,
+    }), encoding="utf-8")
+    with (dataset / "metadata.csv").open("w", newline="", encoding="utf-8-sig") as handle:
+        writer = csv.DictWriter(handle, fieldnames=[
+            "clip_id", "recording_id", "file_name", "transcription", "duration_seconds",
+            "language_id", "review_status", "segment_start_seconds", "segment_end_seconds",
+        ])
+        writer.writeheader()
+        writer.writerow({
+            "clip_id": "missing-clip", "recording_id": "recording-a",
+            "file_name": "audio/missing.wav", "transcription": "Approved line.",
+            "duration_seconds": "5", "language_id": "en", "review_status": "approved",
+            "segment_start_seconds": "0", "segment_end_seconds": "5",
+        })
+    monkeypatch.setattr(training, "TRAINING_MOUNT", str(tmp_path))
+    monkeypatch.setattr(training, "JOB_MOUNT", str(tmp_path / "jobs"))
+    monkeypatch.setattr(training, "training_job", FakeTrainingJob)
+    monkeypatch.setattr(training.training_volume, "reload", lambda: None)
+    monkeypatch.setattr(training.training_volume, "commit", lambda: None)
+    monkeypatch.setattr(training, "_write_json", lambda path, value: None)
+    monkeypatch.setenv("API_AUTH_TOKEN", "test-token")
+    api = training.TrainingAPI().api.local()
+    with TestClient(api) as client:
+        response = client.post(
+            "/v1/training/jobs",
+            headers={"Authorization": "Bearer test-token"},
+            data={"dataset_id": dataset_id, "voice_id": "bad-manifest", "epochs": "1"},
+            files={"reference": ("reference.wav", b"reference", "audio/wav")},
+        )
+    assert response.status_code == 422
+    assert "before GPU scheduling" in response.json()["detail"]
+    assert calls == []
 
 
 def test_modal_training_api_routes_build_and_require_auth(monkeypatch):
@@ -144,6 +304,13 @@ def test_preparation_upload_transcript_approval_and_protected_recording(tmp_path
     monkeypatch.setattr(training, "training_job", FakeTrainingJob)
     monkeypatch.setattr(training.training_volume, "reload", lambda: None)
     monkeypatch.setattr(training.training_volume, "commit", lambda: None)
+    # Keep this API integration test focused on upload/review/job lifecycle; the
+    # manifest and split validators have dedicated unit coverage below.
+    monkeypatch.setattr(training, "validate_training_manifest", lambda _path, _rows: 1800.0)
+    monkeypatch.setattr(training, "split_dataset_rows", lambda _rows, seed=42: {
+        "train": [], "validation": [], "golden": [], "method": "test", "excluded": [],
+        "recording_ids": {"train": [], "validation": [], "golden": []},
+    })
     def write_json(path, value):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)

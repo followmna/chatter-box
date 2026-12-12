@@ -4,6 +4,18 @@ from fastapi.testclient import TestClient
 from studio import app as studio_module
 
 
+def test_studio_serves_recording_guide_and_blind_review_assets():
+    with TestClient(studio_module.app) as client:
+        page = client.get("/")
+        script = client.get("/assets/studio.js")
+        css = client.get("/assets/studio.css")
+    assert page.status_code == script.status_code == css.status_code == 200
+    assert "Open Muhammad’s recording plan" in page.text
+    assert "blind-review-form" in page.text
+    assert "randomizes" in script.text or "baseFirst" in script.text
+    assert ".blind-review" in css.text
+
+
 def test_studio_upload_proxy_and_adapter_generation(tmp_path, monkeypatch):
     forwarded = []
 

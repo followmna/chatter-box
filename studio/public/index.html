@@ -15,12 +15,41 @@
   </header>
   <main>
     <div class="intro">
-      <h1>Voice studio<span>.</span></h1>
-      <p>Turn your script into English or Hindi speech with a saved voice.</p>
+      <p class="intro-kicker">YOUR VOICE WORKSPACE · ENGLISH + HINDI</p>
+      <h1>Make it sound like you<span>.</span></h1>
+      <p>Start with a quick voice sample. Train a personal voice when your recordings are ready. We’ll show you the next step as you go.</p>
     </div>
+    <section class="journey panel" aria-labelledby="journey-heading">
+      <div class="journey-hero">
+        <div>
+          <span class="journey-eyebrow">A SIMPLE FOUR-STEP FLOW</span>
+          <h2 id="journey-heading">Your voice, from first sample to trained voice.</h2>
+          <p>Go at your own pace. Your progress below updates as you add samples, review transcripts, and finish training.</p>
+        </div>
+        <aside class="audio-explainer" aria-label="Difference between a reference sample and training recordings">
+          <span class="audio-explainer-icon" aria-hidden="true">♫</span>
+          <div><strong>Two recordings, two jobs</strong><p><b>Short sample:</b> 5–10 seconds to guide speech generation.<br><b>Training audio:</b> 30+ minutes of reviewed speech to teach a personal voice.</p></div>
+        </aside>
+      </div>
+      <div class="journey-progress-head"><strong id="workflow-summary">Loading your progress…</strong><span id="workflow-count">0 of 4 steps</span></div>
+      <progress id="workflow-progress" class="workflow-progress" max="4" value="0" aria-label="Personalized voice setup progress"></progress>
+      <nav class="journey-steps" aria-label="Voice setup steps">
+        <a class="journey-step" id="workflow-step-reference" href="#voice-form" data-workflow-action="reference" data-state="current"><span class="journey-step-top"><span class="step-number">01</span><span class="journey-step-status" id="workflow-status-reference">Start here</span></span><strong>Save a voice sample</strong><small>A clear 5–10 second clip</small></a>
+        <a class="journey-step" id="workflow-step-recordings" href="#recording-guide" data-workflow-action="recordings" data-state="waiting"><span class="journey-step-top"><span class="step-number">02</span><span class="journey-step-status" id="workflow-status-recordings">Next</span></span><strong>Prepare recordings</strong><small>Record and upload clean speech</small></a>
+        <a class="journey-step" id="workflow-step-review" href="#dataset-review" data-workflow-action="review" data-state="waiting"><span class="journey-step-top"><span class="step-number">03</span><span class="journey-step-status" id="workflow-status-review">Next</span></span><strong>Review transcripts</strong><small>Listen, correct, and approve</small></a>
+        <a class="journey-step" id="workflow-step-train" href="#training-start-form" data-workflow-action="train" data-state="waiting"><span class="journey-step-top"><span class="step-number">04</span><span class="journey-step-status" id="workflow-status-train">Next</span></span><strong>Train and listen</strong><small>Compare before you use it</small></a>
+      </nav>
+      <div class="journey-next" id="workflow-next" aria-live="polite">
+        <div><span class="next-label">YOUR NEXT STEP</span><strong id="workflow-next-title">Checking your Studio…</strong><p id="workflow-next-description">Your saved voices and training jobs will appear here.</p></div>
+        <a id="workflow-continue" class="primary" href="#voice-form" data-workflow-action="reference">Continue</a>
+      </div>
+      <p id="workflow-notice" class="workflow-notice" hidden></p>
+      <details id="studio-connection-help" class="setup-help" hidden><summary>Studio cannot reach the training service</summary><p>Check that the server has <code>CHATTERBOX_TRAINING_API_URL</code> and <code>API_AUTH_TOKEN</code> set. Personalized training also needs the Modal training API deployed. A missing setup will not start a GPU job.</p></details>
+    </section>
     <div class="workspace">
       <aside class="library panel" aria-labelledby="library-heading">
-        <div class="section-title"><h2 id="library-heading">Voice library</h2><output id="voice-count" aria-label="Saved voices">0</output></div>
+        <div class="section-title"><div><span class="phase-label">STEP 1 · QUICK SPEECH SAMPLE</span><h2 id="library-heading">Your voice samples</h2></div><output id="voice-count" aria-label="Saved voices">0</output></div>
+        <p class="panel-help">Save one clear voice sample to make English or Hindi previews. This short clip does not train a personalized model.</p>
         <input id="voice-search" class="voice-search" type="search" aria-label="Search voices" placeholder="Search voices" hidden>
         <div id="voices" class="voices"><p class="empty">Loading voices…</p></div>
         <div id="selected-voice" hidden>
@@ -28,7 +57,7 @@
           <button id="remove-voice" class="quiet" type="button">Remove selected voice</button>
         </div>
         <form id="voice-form" class="upload-form" aria-describedby="voice-message">
-          <h3>Add a voice</h3>
+          <h3>Save a short sample</h3>
           <label for="voice-name">Voice name</label>
           <input type="text" id="voice-name" name="name" maxlength="80" placeholder="e.g. Natural narration" required>
           <label class="file-target" id="drop-zone" for="voice-file">
@@ -38,12 +67,14 @@
           <input class="file-input" type="file" id="voice-file" name="clip" accept=".wav,.mp3,.flac,.m4a,.ogg,audio/*" required>
           <button class="outline" type="submit">Save voice</button>
           <p class="message" id="voice-message" role="status" hidden></p>
+          <p class="field-hint">Use 5–10 seconds of clean speech. WAV is recommended; MP3, FLAC, M4A, and OGG also work.</p>
         </form>
       </aside>
 
       <div class="workbench">
         <section class="panel compose" aria-labelledby="compose-heading">
-          <div class="section-title"><h2 id="compose-heading">Script</h2><span id="selected-label" class="voice-tag">No voice selected</span></div>
+          <div class="section-title"><div><span class="phase-label">CREATE A QUICK PREVIEW</span><h2 id="compose-heading">Write what you want to say</h2></div><span id="selected-label" class="voice-tag">No voice selected</span></div>
+          <p class="panel-help">Choose your saved reference sample, enter a short line, then listen to the result. Personalized adapters appear in Voice model after training.</p>
           <form id="speech-form">
             <div class="editor-toolbar">
               <label for="script">Text to speak</label>
@@ -72,10 +103,10 @@
         </section>
 
         <section class="panel training" aria-labelledby="training-heading">
-          <div class="section-title"><h2 id="training-heading">Personalized training</h2><span class="engine">Modal · V3 T3 LoRA</span></div>
-          <p class="training-intro">Add long recordings, review every transcript, then explicitly start a training job. Uploading recordings starts transcription; GPU fine-tuning starts only when you press Train.</p>
+          <div class="section-title"><div><span class="phase-label">STEPS 2–4 · PERSONALIZED VOICE</span><h2 id="training-heading">Train a voice that sounds like you</h2></div><span class="engine">Modal · V3 T3 LoRA</span></div>
+          <p class="training-intro">Follow the steps in order. Uploading starts transcription only. Training uses GPU only after you review and approve your transcripts, then choose <b>Train voice</b>.</p>
           <details id="recording-guide" class="recording-guide">
-            <summary>Open Muhammad’s recording plan · 6 sittings + expression clips</summary>
+            <summary><span class="phase-number-inline">STEP 2</span> Open your recording plan · 6 sittings + expression clips</summary>
             <div class="guide-body">
               <div class="guide-setup">
                 <div><h3>Before you record</h3><p>Quiet room, no fan, TV, or music. Keep the mic a hand’s length away at the same distance each sitting. Record a 20-second test, listen back, and check for clear sound without echo or distortion.</p></div>
@@ -88,34 +119,35 @@
                 <label class="guide-done"><input id="sitting-done" type="checkbox"> I have recorded this sitting</label>
               </div>
               <details class="expression-guide"><summary>Expression clips checklist · record as separate files (2–5 minutes total)</summary><p>Use only voices you have permission to use. Keep each short clip in its own file; these are expressive examples, not a substitute for the clean narration dataset.</p><div id="expression-checklist"></div></details>
-              <p class="guide-note">First record about 10 minutes to verify the upload and transcript workflow. Nini can extend the script for later sittings. For training, prepare at least 30 minutes of clean, reviewed speech; 30–60 minutes is a better starting range. Pause between paragraphs and repeat a sentence after a mistake.</p>
+              <p class="guide-note">Start with about 10 minutes to check the upload and transcript workflow. This test is not enough to train. For training, prepare at least 30 minutes of clean speech; 30–60 minutes is a better starting range. Pause between paragraphs and repeat a sentence after a mistake.</p>
             </div>
           </details>
           <form id="training-upload-form" aria-describedby="training-message">
+            <div class="step-instruction"><span class="phase-number">02</span><div><h3>Record or upload longer sessions</h3><p>Record a session in your browser or choose an existing file. Pick the language spoken in each file. Short test recordings are fine for checking transcription; training needs 30+ approved minutes.</p></div></div>
             <div id="recording-rows" class="recording-rows"></div>
             <div class="training-actions">
               <button id="add-recording" class="outline" type="button">Add recording</button>
               <button class="primary" type="submit">Upload &amp; prepare transcripts</button>
             </div>
-            <p class="upload-note">English or Hindi · WAV, MP3, FLAC, M4A or OGG · 256 MiB total. Use compressed audio for long sessions.</p>
+            <p class="upload-note">English or Hindi · WAV, MP3, FLAC, M4A, OGG or browser-recorded WEBM · 256 MiB total. The microphone is requested only when you press Record.</p>
           </form>
           <p class="message" id="training-message" role="status" hidden></p>
           <div class="training-columns">
-            <div><h3>Recordings and jobs</h3><div id="training-recordings" class="training-list"><p class="empty">Loading training records…</p></div></div>
-            <div><h3>Transcript review</h3><div id="dataset-review" class="dataset-review"><p class="empty">Choose Review on a prepared recording to inspect its clips.</p></div></div>
+            <div><span class="phase-label">STEP 2 · PREPARATION STATUS</span><h3>Recordings and jobs</h3><p class="panel-help">Preparing creates short clips and draft transcripts. It can take a few minutes.</p><div id="training-recordings" class="training-list"><p class="empty">Loading training records…</p></div></div>
+            <div><span class="phase-label">STEP 3 · YOUR APPROVAL</span><h3>Listen and review every clip</h3><p class="panel-help">Play the clip, fix the transcript if needed, then mark it approved. Only approve audio and text you have checked.</p><div id="dataset-review" class="dataset-review"><p class="empty">When preparation finishes, choose “Review transcript” to start here.</p></div></div>
           </div>
           <form id="training-start-form" class="training-start" hidden>
-            <h3>Train a personalized voice</h3>
+            <div class="step-instruction"><span class="phase-number">04</span><div><h3>Your dataset is approved · ready to train</h3><p>Training needs at least 30 minutes of approved speech and a separate clean 5–10 second reference. GPU use begins after you press the button below.</p></div></div>
             <input id="training-dataset-id" name="dataset_id" type="hidden">
             <label for="trained-voice-id">Voice ID</label><input id="trained-voice-id" name="voice_id" type="text" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" maxlength="64" placeholder="my-voice" required>
             <label for="training-reference">Separate clean 5–10 second reference recording</label><input id="training-reference" name="reference" type="file" accept=".wav,.mp3,.flac,.m4a" required>
-            <label for="training-epochs">Epochs (1–20)</label><input id="training-epochs" name="epochs" type="number" min="1" max="20" value="5" required>
-            <button id="start-training" class="primary" type="submit">Train voice</button>
+            <label for="training-epochs">Training passes (epochs, 1–20)</label><input id="training-epochs" name="epochs" type="number" min="1" max="20" value="5" required><small class="field-hint">Start with 5. The job card below will show progress, metrics, and any error.</small>
+            <button id="start-training" class="primary" type="submit">Start training on Modal</button>
           </form>
         </section>
 
         <section class="panel result" aria-labelledby="result-heading">
-          <div class="section-title"><h2 id="result-heading">Generated audio</h2><span class="engine">WAV · 24 kHz</span></div>
+          <div class="section-title"><div><span class="phase-label">STEP 4 · LISTEN AND COMPARE</span><h2 id="result-heading">Your audio preview</h2></div><span class="engine">WAV · 24 kHz</span></div>
           <p id="output-empty" class="result-empty"><span class="sound-mark" aria-hidden="true">♪</span><span>Your generated audio will appear here.</span></p>
           <div id="output" class="output" hidden>
             <div class="timeline" id="timeline" hidden>
@@ -132,8 +164,16 @@
         </section>
         <section id="comparison" class="panel comparison" hidden aria-labelledby="comparison-heading">
           <div class="section-title"><h2 id="comparison-heading">Voice comparison</h2><span id="comparison-label" class="engine">Same script · same reference</span></div>
-          <div class="comparison-grid"><div><h3>Base V3</h3><audio id="base-preview" controls></audio></div><div><h3>Trained adapter</h3><audio id="trained-preview" controls></audio></div></div>
-          <button id="clear-comparison" class="quiet" type="button">Delete comparison</button>
+          <p class="blind-instructions">Blind review: listen to both clips, score them before revealing which model produced each one. Use the same script and reference for every comparison.</p>
+          <div class="comparison-grid"><div><h3>Voice A</h3><audio id="base-preview" controls aria-label="Blind comparison voice A"></audio></div><div><h3>Voice B</h3><audio id="trained-preview" controls aria-label="Blind comparison voice B"></audio></div></div>
+          <form id="blind-review-form" class="blind-review">
+            <fieldset><legend>Which sounds more like the target speaker?</legend><label><input type="radio" name="speaker" value="a" required> Voice A</label><label><input type="radio" name="speaker" value="b"> Voice B</label><label><input type="radio" name="speaker" value="tie"> Tie</label></fieldset>
+            <fieldset><legend>Which is clearer to understand?</legend><label><input type="radio" name="clarity" value="a" required> Voice A</label><label><input type="radio" name="clarity" value="b"> Voice B</label><label><input type="radio" name="clarity" value="tie"> Tie</label></fieldset>
+            <fieldset><legend>Which sounds more natural?</legend><label><input type="radio" name="naturalness" value="a" required> Voice A</label><label><input type="radio" name="naturalness" value="b"> Voice B</label><label><input type="radio" name="naturalness" value="tie"> Tie</label></fieldset>
+            <label for="blind-review-notes">Notes (optional)</label><textarea id="blind-review-notes" maxlength="1000" placeholder="Accent, pacing, pronunciation, or artifacts…"></textarea>
+            <div class="review-actions"><button class="primary" type="submit">Save blind review &amp; reveal</button><button id="download-reviews" class="outline" type="button">Download review history</button><button id="clear-review-history" class="quiet" type="button">Clear saved history</button><button id="clear-comparison" class="quiet" type="button">Delete current comparison</button></div>
+          </form>
+          <p id="blind-review-result" class="message" role="status" hidden></p>
         </section>
       </div>
     </div>

@@ -51,6 +51,15 @@ button, input, select, textarea { font: inherit; }
 #expression-checklist { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 0 16px 14px; }
 .guide-note { border-left: 3px solid var(--accent); padding-left: 12px; }
 @media (max-width: 650px) { .guide-setup { grid-template-columns: 1fr; } .guide-script-heading { align-items: flex-start; flex-direction: column; } }
+.blind-instructions { padding: 10px 12px; margin: 12px 0; border-radius: 8px; background: var(--soft-purple); color: var(--purple); }
+.blind-review { display: grid; gap: 12px; margin-top: 16px; }
+.blind-review fieldset { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; }
+.blind-review legend { padding: 0 5px; font-weight: 650; }
+.blind-review fieldset label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.blind-review input[type="radio"] { accent-color: var(--accent); }
+.blind-review textarea { width: 100%; min-height: 78px; resize: vertical; }
+.blind-review :disabled { opacity: .65; }
+.blind-review-result { margin-top: 12px; }
 .mark i:nth-child(3) { height: 20px; }
 main { max-width: 1200px; margin: 0 auto; padding: 37px 24px 52px; }
 .intro { margin-bottom: 26px; }
@@ -168,4 +177,101 @@ button:disabled { cursor: default; opacity: .46; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* Guided Studio workflow */
+.intro { margin-bottom: 20px; }
+.intro-kicker, .journey-eyebrow, .phase-label, .next-label { display: block; color: var(--accent); font-size: .73rem; font-weight: 800; letter-spacing: .11em; }
+.intro-kicker { margin-bottom: 9px; }
+.intro h1 { font-size: clamp(2.3rem, 5.5vw, 3.7rem); }
+.journey { margin-bottom: 22px; overflow: hidden; position: relative; }
+.journey::before { content: ''; position: absolute; width: 350px; height: 350px; right: -100px; top: -200px; border-radius: 50%; background: radial-gradient(circle, #d8c2ff70, transparent 70%); pointer-events: none; }
+.journey-hero { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(265px, .8fr); gap: clamp(18px, 4vw, 38px); align-items: center; }
+.journey-eyebrow { color: #7448bd; margin-bottom: 7px; }
+.journey-hero h2 { font-size: clamp(1.4rem, 3vw, 2rem); line-height: 1.2; letter-spacing: -.04em; max-width: 590px; }
+.journey-hero > div > p { color: var(--muted); max-width: 590px; margin-top: 8px; }
+.audio-explainer { display: flex; align-items: flex-start; gap: 12px; padding: 15px; border: 1px solid #e4d9f6; border-radius: 14px; background: linear-gradient(140deg, #faf7ff, #f3ecff); }
+.audio-explainer-icon { width: 38px; height: 38px; flex: 0 0 38px; display: grid; place-items: center; border-radius: 12px; background: #e8dbfa; color: var(--purple); font-size: 1.25rem; }
+.audio-explainer strong { display: block; margin-bottom: 4px; font-size: .93rem; }
+.audio-explainer p { color: var(--muted); font-size: .82rem; line-height: 1.55; }
+.journey-progress-head { display: flex; justify-content: space-between; gap: 12px; margin: 22px 0 6px; font-size: .86rem; }
+.journey-progress-head span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.workflow-progress { display: block; width: 100%; height: 8px; margin-bottom: 14px; border: 0; border-radius: 999px; accent-color: var(--accent); }
+.workflow-progress::-webkit-progress-bar { border-radius: 999px; background: #eee8f5; }
+.workflow-progress::-webkit-progress-value { border-radius: 999px; background: linear-gradient(90deg, #8b62d0, #593398); transition: width .3s ease; }
+.journey-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.journey-step { display: flex; flex-direction: column; gap: 5px; min-width: 0; min-height: 112px; padding: 12px; border: 1px solid var(--line); border-radius: 13px; color: var(--text); background: #fff; text-decoration: none; transition: transform .15s ease, border-color .15s ease, background .15s ease; }
+.journey-step:hover { transform: translateY(-2px); border-color: #b69adf; }
+.journey-step[data-state="complete"] { border-color: #bbdfc6; background: #f4fbf6; }
+.journey-step[data-state="current"] { border: 1.5px solid #8f68c9; background: #faf7ff; box-shadow: 0 4px 18px #53308a12; }
+.journey-step[data-state="working"] { border-color: #b89de2; background: #f7f3fc; }
+.journey-step[data-state="attention"] { border-color: #efbdc4; background: #fff8f8; }
+.journey-step-top { display: flex; justify-content: space-between; align-items: center; gap: 5px; margin-bottom: 3px; }
+.step-number { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 9px; background: #f0e8fc; color: var(--purple); font-size: .72rem; font-weight: 800; }
+.journey-step[data-state="complete"] .step-number { background: #e2f2e7; color: #24653a; }
+.journey-step-status { color: var(--muted); font-size: .72rem; font-weight: 700; text-transform: capitalize; }
+.journey-step[data-state="current"] .journey-step-status { color: var(--purple); }
+.journey-step strong { font-size: .88rem; line-height: 1.3; }
+.journey-step small { color: var(--muted); font-size: .78rem; line-height: 1.4; }
+.journey-next { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 14px; padding: 15px 16px; border-radius: 13px; background: #241a36; color: #fff; }
+.journey-next > div { min-width: 0; }
+.journey-next .next-label { color: #cdb9ed; font-size: .68rem; margin-bottom: 3px; }
+.journey-next strong { display: block; font-size: 1rem; }
+.journey-next p { color: #e3dced; font-size: .82rem; margin-top: 3px; }
+.journey-next .primary { flex: none; background: #fff; color: #382250; box-shadow: none; }
+.journey-next .primary:hover { background: #f0e8fc; }
+.workflow-notice { margin-top: 10px; color: #8e2b41; font-size: .85rem; }
+.setup-help { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #fff8f8; color: #6c3240; font-size: .85rem; }
+.setup-help summary { cursor: pointer; font-weight: 700; }
+.setup-help p { margin-top: 7px; }
+.setup-help code { font-size: .82rem; }
+.phase-label { margin-bottom: 3px; font-size: .66rem; letter-spacing: .09em; }
+.panel-help { color: var(--muted); font-size: .84rem; margin: -3px 0 13px; line-height: 1.55; }
+.field-hint { display: block; color: var(--muted); font-size: .78rem; line-height: 1.45; margin-top: 6px; }
+.voice .voice-icon { font-size: 1rem; }
+.step-instruction { display: flex; align-items: flex-start; gap: 11px; margin: 8px 0 13px; padding: 12px 13px; border: 1px solid #e8dff2; border-radius: 12px; background: #faf8fd; }
+.step-instruction h3 { margin: 0 0 3px; }
+.step-instruction p { color: var(--muted); font-size: .84rem; line-height: 1.5; }
+.phase-number { display: grid; place-items: center; width: 31px; height: 31px; flex: 0 0 31px; border-radius: 10px; background: #eadcfb; color: var(--purple); font-size: .76rem; font-weight: 850; }
+.phase-number-inline { display: inline-block; margin-right: 7px; padding: 3px 7px; border-radius: 8px; background: #efe6fa; font-size: .68rem; }
+.section-title:has(.phase-label) { align-items: center; }
+.training-columns > div > .phase-label { margin: 0 0 4px; }
+.training-columns > div > h3 { margin-bottom: 5px; }
+.training-columns .panel-help { min-height: 40px; margin-bottom: 9px; }
+.recording-guide > summary { list-style-position: inside; display: flex; align-items: center; gap: 8px; }
+.recording-guide[open] > summary { border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+.recording-guide:not([open]) { background: linear-gradient(100deg, #fbf9fe, #f3ecfb); }
+.recording-guide:not([open]) > summary::after { content: 'The guide includes mic setup, six scripts, and a progress checklist'; margin-left: auto; color: var(--muted); font-size: .76rem; font-weight: 450; }
+.guide-note { border-radius: 0 8px 8px 0; }
+.recording-row { align-items: start; grid-template-columns: minmax(100px, .45fr) minmax(0, 1fr) auto; }
+.recording-row label { min-width: 0; }
+.recording-row input[type="file"] { display: block; margin-top: 7px; }
+.recording-capture { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.recording-capture .record-button { min-height: 36px; padding: 6px 10px; font-size: .83rem; }
+.recording-capture .record-button.is-recording { color: #9e263c; border-color: #e8b3be; background: #fff3f5; }
+.recording-capture .recording-clock { color: var(--muted); font: .76rem ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+.recording-capture .recording-note { flex-basis: 100%; color: var(--muted); font-size: .75rem; }
+.recording-row .recording-preview { grid-column: 1 / -1; width: 100%; height: 36px; }
+.training-start .step-instruction { grid-column: 1 / -1; }
+.training-start .field-hint { grid-column: 1 / -1; margin-top: -7px; }
+.training-start > label { margin-bottom: -5px; }
+button, a, summary, select, input { -webkit-tap-highlight-color: transparent; }
+button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #9a76d1; outline-offset: 2px; }
+@media (max-width: 850px) {
+  .journey-hero { grid-template-columns: 1fr; }
+  .audio-explainer { max-width: none; }
+}
+@media (max-width: 650px) {
+  .journey-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .journey-step { min-height: 104px; }
+  .recording-guide:not([open]) > summary::after { display: none; }
+}
+@media (max-width: 440px) {
+  .journey-next { align-items: stretch; flex-direction: column; }
+  .journey-next .primary { width: 100%; }
+  .journey-steps { gap: 7px; }
+  .journey-step { padding: 9px; }
+  .journey-step-top { align-items: flex-start; }
+  .recording-row { grid-template-columns: minmax(0, 1fr); }
+  .recording-row .quiet { justify-self: start; }
 }

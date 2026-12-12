@@ -355,6 +355,9 @@ class MultilingualTTS:
                 "training_minutes": summary.get("training_minutes"),
                 "clips": summary.get("clips"),
                 "best_validation_loss": summary.get("best_validation_loss"),
+                "baseline_golden_loss": summary.get("baseline_golden_loss"),
+                "final_golden_loss": summary.get("final_golden_loss"),
+                "final_golden_speech_token_accuracy": summary.get("final_golden_speech_token_accuracy"),
             })
         return sorted(result, key=lambda voice: voice["id"].casefold())
 

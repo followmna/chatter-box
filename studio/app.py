@@ -244,7 +244,7 @@ async def prepare_recordings(
     files = []
     for upload, language_id in zip(recordings, languages):
         extension = Path(upload.filename or "").suffix.lower()
-        if language_id not in {"en", "hi"} or extension not in {".wav", ".mp3", ".flac", ".m4a", ".ogg"}:
+        if language_id not in {"en", "hi"} or extension not in {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".webm"}:
             raise HTTPException(422, "Use WAV, MP3, FLAC, M4A, or OGG files tagged en or hi.")
         content = await upload.read(MAX_TRAINING_UPLOAD_BYTES + 1)
         total += len(content)

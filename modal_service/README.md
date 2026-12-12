@@ -131,6 +131,8 @@ modal deploy modal_service/training_app.py
 
 That app exposes authenticated `/v1/training/preparations`, `/v1/training/recordings`, `/v1/training/datasets`, and `/v1/training/jobs` endpoints through `TrainingAPI`. It uses the same bearer secret. No training runs just because the service is deployed; upload/prepare and train are separate user actions. The code changes here have not been deployed from this turn.
 
+Before it dispatches training, the API checks the approved CSV and every mono 16 kHz 16-bit PCM WAV against its metadata, rejects duplicate IDs/paths and overlong transcripts, checks the 30-minute minimum, and proves that a leakage-aware train/validation/golden split is possible. The trainer checks text and speech token ceilings without truncation, records base and best-adapter held-out token loss/accuracy, runs a five-step single-example optimizer sanity check with parameter restoration, and saves `evaluation.json` alongside `metrics.json`, `summary.json`, and the adapter. The automatic scores measure speech-token prediction only; the Studio blind A/B flow is required for human voice-quality assessment.
+
 ## Layout
 
 ```text
