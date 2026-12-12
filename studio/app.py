@@ -20,7 +20,13 @@ MODAL_URL = os.getenv("CHATTERBOX_API_URL", "").rstrip("/")
 TRAINING_URL = os.getenv("CHATTERBOX_TRAINING_API_URL", "").rstrip("/")
 MODAL_TOKEN = os.getenv("API_AUTH_TOKEN", "")
 PASSWORD = os.getenv("STUDIO_PASSWORD", "")
-AUDIO_TYPES = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".flac": "audio/flac"}
+AUDIO_TYPES = {
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".flac": "audio/flac",
+    ".m4a": "audio/mp4",
+    ".ogg": "audio/ogg",
+}
 basic = HTTPBasic(auto_error=False)
 
 
@@ -142,9 +148,11 @@ def add_voice(name: str = Form(max_length=80), clip: UploadFile = File()):
         extension == ".wav" and audio[:4] == b"RIFF" and audio[8:12] == b"WAVE"
         or extension == ".flac" and audio.startswith(b"fLaC")
         or extension == ".mp3" and (audio.startswith(b"ID3") or len(audio) > 2 and audio[0] == 255 and audio[1] & 224 == 224)
+        or extension == ".m4a" and len(audio) >= 8 and audio[4:8] == b"ftyp"
+        or extension == ".ogg" and audio.startswith(b"OggS")
     )
     if not valid_audio:
-        raise HTTPException(422, "Choose a valid WAV, MP3, or FLAC recording.")
+        raise HTTPException(422, "Choose a valid WAV, MP3, FLAC, M4A, or OGG recording.")
     voice_id = uuid.uuid4().hex
     with closing(database()) as connection, connection:
         connection.execute("INSERT INTO voices (id, name, filename, audio) VALUES (?, ?, ?, ?)", (voice_id, name, filename, audio))

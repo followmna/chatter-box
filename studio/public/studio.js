@@ -535,10 +535,10 @@ trainingStartForm.addEventListener('submit', async (event) => {
 function showFile() {
   const file = fileInput.files[0];
   byId('filename').textContent = file?.name || 'Drop a recording or browse';
-  byId('file-detail').textContent = file ? `${(file.size / 1024 / 1024).toFixed(2)} MB · Click to replace` : 'WAV, MP3 or FLAC · up to 15 MB';
+  byId('file-detail').textContent = file ? `${(file.size / 1024 / 1024).toFixed(2)} MB · Click to replace` : 'WAV, MP3, FLAC, M4A or OGG · up to 15 MB';
   dropZone.classList.toggle('has-file', Boolean(file));
   let error = '';
-  if (file && !/\.(wav|mp3|flac)$/i.test(file.name)) error = 'Choose a WAV, MP3, or FLAC recording.';
+  if (file && !/\.(wav|mp3|flac|m4a|ogg)$/i.test(file.name)) error = 'Choose a WAV, MP3, FLAC, M4A, or OGG recording.';
   if (file && file.size > 15 * 1024 * 1024) error = 'Choose a clip up to 15 MB.';
   fileInput.setCustomValidity(error);
   if (file && !error && !voiceName.value.trim()) voiceName.value = file.name.replace(/\.[^.]+$/, '').slice(0, 80);

@@ -33,9 +33,9 @@
           <input type="text" id="voice-name" name="name" maxlength="80" placeholder="e.g. Natural narration" required>
           <label class="file-target" id="drop-zone" for="voice-file">
             <span class="file-icon" aria-hidden="true">+</span>
-            <span><strong id="filename">Drop a recording or browse</strong><small id="file-detail">WAV, MP3 or FLAC · up to 15 MB</small></span>
+            <span><strong id="filename">Drop a recording or browse</strong><small id="file-detail">WAV, MP3, FLAC, M4A or OGG · up to 15 MB</small></span>
           </label>
-          <input class="file-input" type="file" id="voice-file" name="clip" accept=".wav,.mp3,.flac" required>
+          <input class="file-input" type="file" id="voice-file" name="clip" accept=".wav,.mp3,.flac,.m4a,.ogg,audio/*" required>
           <button class="outline" type="submit">Save voice</button>
           <p class="message" id="voice-message" role="status" hidden></p>
         </form>
