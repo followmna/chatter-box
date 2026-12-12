@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chatter Box Studio</title>
+  <meta name="description" content="Generate English and Hindi speech from a saved voice reference.">
+  <link rel="stylesheet" href="/assets/studio.css">
+  <script src="/assets/studio.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>Chatter Box <span class="brand-detail">Studio</span></div>
+    <span class="engine"><span class="engine-dot" aria-hidden="true"></span> Multilingual V3</span>
+  </header>
+  <main>
+    <div class="intro">
+      <h1>Voice studio<span>.</span></h1>
+      <p>Turn your script into English or Hindi speech with a saved voice.</p>
+    </div>
+    <div class="workspace">
+      <aside class="library panel" aria-labelledby="library-heading">
+        <div class="section-title"><h2 id="library-heading">Voice library</h2><output id="voice-count" aria-label="Saved voices">0</output></div>
+        <input id="voice-search" class="voice-search" type="search" aria-label="Search voices" placeholder="Search voices" hidden>
+        <div id="voices" class="voices"><p class="empty">Loading voices…</p></div>
+        <div id="selected-voice" hidden>
+          <audio id="reference-player" controls preload="none" aria-label="Reference audio"></audio>
+          <button id="remove-voice" class="quiet" type="button">Remove selected voice</button>
+        </div>
+        <form id="voice-form" class="upload-form" aria-describedby="voice-message">
+          <h3>Add a voice</h3>
+          <label for="voice-name">Voice name</label>
+          <input type="text" id="voice-name" name="name" maxlength="80" placeholder="e.g. Natural narration" required>
+          <label class="file-target" id="drop-zone" for="voice-file">
+            <span class="file-icon" aria-hidden="true">+</span>
+            <span><strong id="filename">Drop a recording or browse</strong><small id="file-detail">WAV, MP3 or FLAC · up to 15 MB</small></span>
+          </label>
+          <input class="file-input" type="file" id="voice-file" name="clip" accept=".wav,.mp3,.flac" required>
+          <button class="outline" type="submit">Save voice</button>
+          <p class="message" id="voice-message" role="status" hidden></p>
+        </form>
+      </aside>
+
+      <div class="workbench">
+        <section class="panel compose" aria-labelledby="compose-heading">
+          <div class="section-title"><h2 id="compose-heading">Script</h2><span id="selected-label" class="voice-tag">No voice selected</span></div>
+          <form id="speech-form">
+            <div class="editor-toolbar">
+              <label for="script">Text to speak</label>
+              <button id="sample-script" class="text-button" type="button">Try a sample</button>
+            </div>
+            <textarea id="script" name="text" maxlength="500" placeholder="Write or paste what you want the voice to say…" required></textarea>
+            <output id="characters" class="counter" for="script">0 / 500</output>
+            <div class="settings">
+              <div>
+                <label for="language">Language</label>
+                <select id="language" name="language_id"><option value="en">English</option><option value="hi">Hindi हिन्दी</option></select>
+              </div>
+              <div class="expression">
+                <label for="exaggeration">Expressiveness <output id="expression-value" for="exaggeration">0.5</output></label>
+                <input id="exaggeration" name="exaggeration" type="range" min="0" max="2" step="0.1" value="0.5">
+              </div>
+            </div>
+            <div class="personalized-choice">
+              <label for="adapter-choice">Voice model</label>
+              <select id="adapter-choice" name="adapter_id"><option value="">Base V3 · reference conditioned</option></select>
+            </div>
+            <button id="generate" class="primary" type="submit" disabled><span class="generate-icon" aria-hidden="true">✦</span><span id="generate-label">Generate speech</span></button>
+            <button id="compare-voices" class="outline compare-button" type="button" disabled>Compare base and trained voice</button>
+            <p class="message" id="speech-message" role="status" hidden></p>
+          </form>
+        </section>
+
+        <section class="panel training" aria-labelledby="training-heading">
+          <div class="section-title"><h2 id="training-heading">Personalized training</h2><span class="engine">Modal · V3 T3 LoRA</span></div>
+          <p class="training-intro">Add long recordings, review every transcript, then explicitly start a training job. Uploading recordings starts transcription; GPU fine-tuning starts only when you press Train.</p>
+          <details id="recording-guide" class="recording-guide">
+            <summary>Open Muhammad’s recording plan · 6 sittings + expression clips</summary>
+            <div class="guide-body">
+              <div class="guide-setup">
+                <div><h3>Before you record</h3><p>Quiet room, no fan, TV, or music. Keep the mic a hand’s length away at the same distance each sitting. Record a 20-second test, listen back, and check for clear sound without echo or distortion.</p></div>
+                <div class="guide-progress"><strong id="sitting-progress">0 of 6 sittings complete</strong><progress id="sitting-progress-bar" max="6" value="0"></progress><small>Mark a sitting complete after its recording is ready. Your progress is saved in this browser.</small></div>
+              </div>
+              <div class="guide-session-picker" role="group" aria-label="Choose recording sitting" id="guide-sessions"></div>
+              <div class="guide-script">
+                <div class="guide-script-heading"><h3 id="guide-script-title">Sitting 1 · Natural narration (English)</h3><button id="copy-sitting" class="outline" type="button">Copy this sitting</button></div>
+                <p id="guide-script-text" lang="en"></p>
+                <label class="guide-done"><input id="sitting-done" type="checkbox"> I have recorded this sitting</label>
+              </div>
+              <details class="expression-guide"><summary>Expression clips checklist · record as separate files (2–5 minutes total)</summary><p>Use only voices you have permission to use. Keep each short clip in its own file; these are expressive examples, not a substitute for the clean narration dataset.</p><div id="expression-checklist"></div></details>
+              <p class="guide-note">First record about 10 minutes to verify the upload and transcript workflow. Nini can extend the script for later sittings. For training, prepare at least 30 minutes of clean, reviewed speech; 30–60 minutes is a better starting range. Pause between paragraphs and repeat a sentence after a mistake.</p>
+            </div>
+          </details>
+          <form id="training-upload-form" aria-describedby="training-message">
+            <div id="recording-rows" class="recording-rows"></div>
+            <div class="training-actions">
+              <button id="add-recording" class="outline" type="button">Add recording</button>
+              <button class="primary" type="submit">Upload &amp; prepare transcripts</button>
+            </div>
+            <p class="upload-note">English or Hindi · WAV, MP3, FLAC, M4A or OGG · 256 MiB total. Use compressed audio for long sessions.</p>
+          </form>
+          <p class="message" id="training-message" role="status" hidden></p>
+          <div class="training-columns">
+            <div><h3>Recordings and jobs</h3><div id="training-recordings" class="training-list"><p class="empty">Loading training records…</p></div></div>
+            <div><h3>Transcript review</h3><div id="dataset-review" class="dataset-review"><p class="empty">Choose Review on a prepared recording to inspect its clips.</p></div></div>
+          </div>
+          <form id="training-start-form" class="training-start" hidden>
+            <h3>Train a personalized voice</h3>
+            <input id="training-dataset-id" name="dataset_id" type="hidden">
+            <label for="trained-voice-id">Voice ID</label><input id="trained-voice-id" name="voice_id" type="text" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" maxlength="64" placeholder="my-voice" required>
+            <label for="training-reference">Separate clean 5–10 second reference recording</label><input id="training-reference" name="reference" type="file" accept=".wav,.mp3,.flac,.m4a" required>
+            <label for="training-epochs">Epochs (1–20)</label><input id="training-epochs" name="epochs" type="number" min="1" max="20" value="5" required>
+            <button id="start-training" class="primary" type="submit">Train voice</button>
+          </form>
+        </section>
+
+        <section class="panel result" aria-labelledby="result-heading">
+          <div class="section-title"><h2 id="result-heading">Generated audio</h2><span class="engine">WAV · 24 kHz</span></div>
+          <p id="output-empty" class="result-empty"><span class="sound-mark" aria-hidden="true">♪</span><span>Your generated audio will appear here.</span></p>
+          <div id="output" class="output" hidden>
+            <div class="timeline" id="timeline" hidden>
+              <canvas id="waveform" aria-hidden="true"></canvas>
+              <input id="seek" type="range" aria-label="Seek through generated audio" min="0" max="1" value="0" step="any">
+              <div class="time-labels" aria-hidden="true"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
+            </div>
+            <div class="transport">
+              <audio id="output-player" controls aria-label="Generated audio"></audio>
+              <a id="download" class="outline" download="chatter-box.wav">Download WAV</a>
+            </div>
+          </div>
+        </section>
+        <section id="comparison" class="panel comparison" hidden aria-labelledby="comparison-heading">
+          <div class="section-title"><h2 id="comparison-heading">Voice comparison</h2><span id="comparison-label" class="engine">Same script · same reference</span></div>
+          <div class="comparison-grid"><div><h3>Base V3</h3><audio id="base-preview" controls></audio></div><div><h3>Trained adapter</h3><audio id="trained-preview" controls></audio></div></div>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
